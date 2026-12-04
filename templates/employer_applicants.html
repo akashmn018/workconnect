@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+
+{% block title %}Applicants for {{ job.title }} | WorkConnect{% endblock %}
+{% block description %}Review and update applicants for {{ job.title }}.{% endblock %}
+
+{% block content %}
+  <section class="page-intro dashboard-intro">
+    <div class="container">
+      <a class="back-link" href="{{ url_for('employer_dashboard') }}"><span aria-hidden="true">←</span> Back to dashboard</a>
+      <p class="eyebrow">Applicant review</p>
+      <h1>Applicants for {{ job.title }}</h1>
+      <p>Identity verification reflects an administrator’s document review. Job arrival check-in is a separate, job-specific employer check.</p>
+      <p>Work location: <strong>{{ job.location }}</strong></p>
+      <a class="button button-secondary" href="{{ url_for('job_location', job_id=job.id) }}">View work location</a>
+    </div>
+  </section>
+
+  <section class="section dashboard-section" aria-labelledby="applicants-heading">
+    <div class="container employer-applicants">
+      <div class="dashboard-section-heading">
+        <div>
+          <p class="eyebrow">Job applicants</p>
+          <h2 id="applicants-heading">{{ applicants|length }} applicant{% if applicants|length != 1 %}s{% endif %}</h2>
+        </div>
+      </div>
+
+      {% if applicants %}
+        <div class="application-list">
+          {% for applicant in applicants %}
+            <article class="application-card applicant-card">
+              <div class="application-details">
+                <div class="applicant-identity">
+                  <div class="profile-avatar applicant-avatar" data-profile-avatar>
+                    {% if applicant.profile_photo_path and applicant.worker_user_id is defined %}
+                      <img
+                        src="{{ url_for('worker_profile_photo', user_id=applicant.worker_user_id) }}"
+                        alt="Profile photo of {{ applicant.name }}"
+                        data-profile-photo>
+                    {% endif %}
+                    <span data-profile-avatar-fallback aria-hidden="true" {% if applicant.profile_photo_path and applicant.worker_user_id is defined %}hidden{% endif %}>
+                      {{ applicant.name[0]|upper if applicant.name else '?' }}
+                    </span>
+                  </div>
+                  <div>
+                    <h3>
+                      {% if applicant.worker_user_id is defined %}
+                        <a href="{{ url_for('worker_public_profile', user_id=applicant.worker_user_id) }}">
+                          {{ applicant.name }}
+                        </a>
+                      {% else %}
+                        {{ applicant.name }}
+                      {% endif %}
+                    </h3>
+                    {% if applicant.verification_status == 'verified' %}
+                      <span class="verified-badge" aria-label="Identity verified">✓ Identity verified</span>
+                    {% endif %}
+                    {% if applicant.worker_user_id is defined %}
+                      <p><a href="{{ url_for('worker_public_profile', user_id=applicant.worker_user_id) }}">View profile and reviews</a></p>
+                    {% endif %}
+                  </div>
+                </div>
+                <p><a href="mailto:{{ applicant.email }}">{{ applicant.email }}</a></p>
+                <p>Location: {{ applicant.location|default('Not provided', true) }}</p>
+                <p>Skills: {{ applicant.skills|default('Not provided', true) }}</p>
+                <p class="application-date">Applied {{ applicant.applied_at }}</p>
+                {% if applicant.status == 'hired' %}
+                  {% if applicant.arrival_verified_at %}
+                    <p class="arrival-status-line">
+                      Job arrival check-in: <strong>{{ applicant.arrival_status_label }}</strong>
+                      {% if applicant.arrived_at_label %}<span> · {{ applicant.arrived_at_label }}</span>{% endif %}
+                    </p>
+                  {% else %}
+                    <p class="arrival-status-line">Job arrival check-in: <strong>Not checked in</strong></p>
+                    <form
+                      class="arrival-verification-form"
+                      action="{{ url_for('verify_worker_arrival', job_id=job.id, application_id=applicant.id) }}"
+                      method="post"
+                      data-arrival-verification-form>
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <label for="arrival-code-{{ applicant.id }}">Worker arrival code</label>
+                      <div class="arrival-code-input-row">
+                        <input
+                          id="arrival-code-{{ applicant.id }}"
+                          name="code"
+                          type="text"
+                          inputmode="numeric"
+                          autocomplete="one-time-code"
+                          pattern="[0-9]{8}"
+                          minlength="8"
+                          maxlength="8"
+                          aria-describedby="arrival-scan-status-{{ applicant.id }}"
+                          required>
+                        <button class="button button-secondary" type="button" data-arrival-scan>
+                          Scan QR
+                        </button>
+                      </div>
+                      <video class="arrival-qr-video" data-arrival-video playsinline hidden></video>
+                      <p
+                        class="arrival-scan-status"
+                        id="arrival-scan-status-{{ applicant.id }}"
+                        data-arrival-scan-status
+                        role="status"
+                        aria-live="polite"></p>
+                      <button class="button button-primary" type="submit">Verify worker arrival</button>
+                    </form>
+                  {% endif %}
+                  <p class="work-status-line">
+                    Work status: <strong>{{ applicant.work_status_label }}</strong>
+                    {% if applicant.work_started_at_label %}<span> · Started {{ applicant.work_started_at_label }}</span>{% endif %}
+                    {% if applicant.completion_requested_at_label %}<span> · Completion submitted {{ applicant.completion_requested_at_label }}</span>{% endif %}
+                    {% if applicant.work_verified_at_label %}<span> · Work completion verified {{ applicant.work_verified_at_label }}</span>{% endif %}
+                  </p>
+                  {% if applicant.completion_problem_details %}
+                    <div class="reported-work-problem">
+                      <p><strong>Problem reported</strong>{% if applicant.completion_problem_reported_at_label %} · {{ applicant.completion_problem_reported_at_label }}{% endif %}</p>
+                      <p>{{ applicant.completion_problem_details }}</p>
+                    </div>
+                  {% endif %}
+                  <a
+                    class="button button-secondary chat-entry"
+                    href="{{ url_for('job_chat', job_id=job.id, application_id=applicant.id) }}"
+                    data-unread-count-url="{{ url_for('chat_unread_count', job_id=job.id, application_id=applicant.id) }}">
+                    Chat with worker
+                    <span class="unread-count" data-unread-count {% if not applicant.unread_count %}hidden{% endif %}>{{ applicant.unread_count|default(0) }} unread</span>
+                  </a>
+                {% endif %}
+              </div>
+
+              <div class="application-status">
+                <span class="status-label">Current status</span>
+                <span class="status-badge">{{ applicant.status_label }}</span>
+              </div>
+
+              <form
+                class="application-status-form"
+                action="{{ url_for('update_application_status', job_id=job.id, application_id=applicant.id) }}"
+                method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label for="status-{{ applicant.id }}">Update status</label>
+                <select id="status-{{ applicant.id }}" name="status" required>
+                  <option value="" selected disabled>Choose a status</option>
+                  {% for status in application_statuses %}
+                    <option value="{{ status }}">{{ application_status_labels[status] }}</option>
+                  {% endfor %}
+                </select>
+                <button class="button button-primary" type="submit">Save status</button>
+              </form>
+            </article>
+          {% endfor %}
+        </div>
+        {% if attendance_history %}
+          <section class="attendance-history" aria-labelledby="attendance-history-heading">
+            <div class="dashboard-section-heading">
+              <div>
+                <p class="eyebrow">Confirmed check-ins</p>
+                <h2 id="attendance-history-heading">Job attendance history</h2>
+              </div>
+            </div>
+            <div class="attendance-history-list">
+              {% for attendee in attendance_history %}
+                <article class="attendance-history-card">
+                  <div class="profile-avatar applicant-avatar" data-profile-avatar>
+                    {% if attendee.profile_photo_path and attendee.worker_user_id is defined %}
+                      <img
+                        src="{{ url_for('worker_profile_photo', user_id=attendee.worker_user_id) }}"
+                        alt="Profile photo of {{ attendee.name }}"
+                        data-profile-photo>
+                    {% endif %}
+                    <span data-profile-avatar-fallback aria-hidden="true" {% if attendee.profile_photo_path and attendee.worker_user_id is defined %}hidden{% endif %}>
+                      {{ attendee.name[0]|upper if attendee.name else '?' }}
+                    </span>
+                  </div>
+                  <div>
+                    <h3>{{ attendee.name }}</h3>
+                    <p>{{ job.title }} · {{ job.location }}</p>
+                    <p>Job arrival verified: {{ attendee.arrived_at_label }}</p>
+                    <span class="status-badge">Assigned worker's job arrival check-in verified</span>
+                  </div>
+                </article>
+              {% endfor %}
+            </div>
+          </section>
+        {% endif %}
+      {% else %}
+        <div class="empty-state dashboard-empty" role="status">
+          <h3>No applicants yet</h3>
+          <p>Applicants for this job will appear here.</p>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}

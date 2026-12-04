@@ -1,0 +1,36 @@
+<section class="profile-reviews" aria-labelledby="profile-reviews-heading">
+  <div class="profile-reviews-heading">
+    <div>
+      <p class="eyebrow">WorkConnect reputation</p>
+      <h2 id="profile-reviews-heading">Ratings and reviews</h2>
+    </div>
+    {% if rating_summary.rating_count %}
+      <div class="profile-rating-summary" aria-label="Average rating">
+        <strong>{{ rating_summary.average_rating_label }} / 5</strong>
+        <span>{{ rating_summary.rating_count }} review{% if rating_summary.rating_count != 1 %}s{% endif %}</span>
+      </div>
+    {% endif %}
+  </div>
+
+  {% if profile_reviews %}
+    <div class="profile-review-list">
+      {% for review in profile_reviews %}
+        <article class="profile-review-card">
+          <div class="profile-review-meta">
+            <strong>{{ review.reviewer_name }}</strong>
+            <span class="profile-review-rating" aria-label="{{ review.rating }} out of 5 stars">
+              {{ review.rating }} / 5
+            </span>
+          </div>
+          <p class="profile-review-job">{{ review.job_title }} · {{ review.created_at_label }}</p>
+          <p class="profile-review-feedback">{{ review.feedback }}</p>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty-state profile-reviews-empty" role="status">
+      <h3>No reviews yet</h3>
+      <p>Ratings from completed and paid jobs will appear here.</p>
+    </div>
+  {% endif %}
+</section>

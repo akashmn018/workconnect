@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+
+{% block title %}My hired jobs | WorkConnect{% endblock %}
+{% block description %}Review the jobs you have been hired for on WorkConnect.{% endblock %}
+
+{% block content %}
+  <section class="page-intro dashboard-intro">
+    <div class="container">
+      <a class="back-link" href="{{ url_for('worker_dashboard') }}"><span aria-hidden="true">←</span> Back to dashboard</a>
+      <p class="eyebrow">Your WorkConnect</p>
+      <h1>My hired jobs</h1>
+      <p>Review your confirmed jobs and find the employer and location details.</p>
+    </div>
+  </section>
+
+  <section class="section dashboard-section" aria-labelledby="hired-jobs-heading">
+    <div class="container hired-jobs">
+      <div class="dashboard-section-heading">
+        <div>
+          <p class="eyebrow">Confirmed work</p>
+          <h2 id="hired-jobs-heading">Hired jobs</h2>
+        </div>
+        <a class="button button-secondary" href="{{ url_for('jobs') }}">Browse jobs</a>
+      </div>
+
+      {% if hired_jobs %}
+        <div class="hired-job-list">
+          {% for hired_job in hired_jobs %}
+            <article
+              class="hired-job-card"
+              data-employer-contact-url="{{ url_for('hired_employer_contact', job_id=hired_job.job_id, application_id=hired_job.application_id) }}"
+              data-job-location-url="{{ url_for('hired_job_location_details', job_id=hired_job.job_id, application_id=hired_job.application_id) }}">
+              <div class="hired-job-heading">
+                <div>
+                  <h3>{{ hired_job.title }}</h3>
+                  <p class="hired-job-employer">
+                    {% if hired_job.employer_user_id is defined %}
+                      <a href="{{ url_for('employer_public_profile', user_id=hired_job.employer_user_id) }}">
+                        {{ hired_job.employer }}
+                      </a>
+                    {% else %}
+                      {{ hired_job.employer }}
+                    {% endif %}
+                  </p>
+                </div>
+                <span class="status-badge">{{ hired_job.status_label }}</span>
+              </div>
+
+              <dl class="hired-job-facts">
+                <div>
+                  <dt>Salary</dt>
+                  <dd>{{ hired_job.salary }}</dd>
+                </div>
+                <div>
+                  <dt>Hired on</dt>
+                  <dd>{{ hired_job.hired_at }}</dd>
+                </div>
+                <div>
+                  <dt>Time</dt>
+                  <dd>{{ hired_job.working_hours }}</dd>
+                </div>
+                <div>
+                  <dt>Location</dt>
+                  <dd>{{ hired_job.location }}</dd>
+                </div>
+              </dl>
+
+              <p class="arrival-status-line">
+                Job arrival check-in: <strong>{{ hired_job.arrival_status_label }}</strong>
+                {% if hired_job.arrived_at_label %}<span> · {{ hired_job.arrived_at_label }}</span>{% endif %}
+              </p>
+              <p class="work-status-line">
+                Work status: <strong>{{ hired_job.work_status_label }}</strong>
+                {% if hired_job.work_started_at_label %}<span> · Started {{ hired_job.work_started_at_label }}</span>{% endif %}
+                {% if hired_job.completion_requested_at_label %}<span> · Completion submitted {{ hired_job.completion_requested_at_label }}</span>{% endif %}
+                {% if hired_job.work_verified_at_label %}<span> · Work completion verified {{ hired_job.work_verified_at_label }}</span>{% endif %}
+              </p>
+              {% if hired_job.latest_worker_notification_message %}
+                <p class="worker-work-notification" role="status">
+                  {{ hired_job.latest_worker_notification_message }}
+                  {% if hired_job.latest_worker_notification_at_label %}<span>{{ hired_job.latest_worker_notification_at_label }}</span>{% endif %}
+                </p>
+              {% endif %}
+              {% if hired_job.completion_problem_details %}
+                <div class="reported-work-problem">
+                  <p><strong>Employer's reported problem</strong></p>
+                  <p>{{ hired_job.completion_problem_details }}</p>
+                </div>
+              {% endif %}
+              {% if hired_job.work_status == 'completed' %}
+                <section class="worker-payment-panel" aria-label="Payment for {{ hired_job.title }}">
+                  <h4>Payment</h4>
+                  {% if hired_job.payment_status_label %}
+                    <p><strong>{{ hired_job.payment_status_label }}</strong>
+                      {% if hired_job.payment_amount_label %} · {{ hired_job.payment_amount_label }}{% endif %}
+                      {% if hired_job.payment_method_label %} · {{ hired_job.payment_method_label }}{% endif %}
+                    </p>
+                    {% if hired_job.payment_paid_at_label %}
+                      <p>Paid {{ hired_job.payment_paid_at_label }}</p>
+                    {% elif hired_job.payment_marked_paid_at_label %}
+                      <p>Employer marked this cash payment paid on {{ hired_job.payment_marked_paid_at_label }}.</p>
+                    {% endif %}
+                    {% if hired_job.transaction_id %}
+                      <p>Transaction ID: {{ hired_job.transaction_id }}</p>
+                    {% elif hired_job.gateway_order_id %}
+                      <p>Razorpay order ID: {{ hired_job.gateway_order_id }}</p>
+                    {% endif %}
+                    {% if hired_job.payment_status == 'awaiting_worker_confirmation' and hired_job.payment_method == 'cash' %}
+                      <form
+                        action="{{ url_for('confirm_cash_payment', job_id=hired_job.job_id, application_id=hired_job.application_id) }}"
+                        method="post"
+                        data-work-transition-form
+                        data-loading-label="Confirming…"
+                        data-loading-message="Confirming cash receipt…">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button class="button button-primary" type="submit">Confirm Cash Received</button>
+                        <p class="transition-status" data-transition-status role="status" aria-live="polite"></p>
+                      </form>
+                    {% endif %}
+                  {% else %}
+                    <p>Your employer is preparing the verified payment.</p>
+                  {% endif %}
+                </section>
+              {% endif %}
+
+              <div class="hired-job-actions">
+                <a class="button button-primary" href="{{ url_for('job_detail', job_id=hired_job.job_id) }}">View Details</a>
+                <a class="button button-secondary" href="mailto:{{ hired_job.employer_email }}">Contact Employer</a>
+                <a
+                  class="button button-secondary"
+                  href="{{ url_for('job_location', job_id=hired_job.job_id, application_id=hired_job.application_id) }}">View Map</a>
+                <a class="button button-secondary" data-google-navigation hidden>View Location</a>
+                <p class="job-navigation-status" data-job-location-status role="status">
+                  Loading shared work location…
+                </p>
+                <div
+                  class="hired-employer-contact">
+                  <p data-contact-status role="status">Checking verified phone availability…</p>
+                  <p data-verified-phone hidden>
+                    Verified phone: <a data-phone-link></a>
+                  </p>
+                  <a class="button button-primary" data-call-employer hidden>Call Employer</a>
+                </div>
+                <a
+                  class="button button-secondary chat-entry"
+                  href="{{ url_for('job_chat', job_id=hired_job.job_id, application_id=hired_job.application_id) }}"
+                  data-unread-count-url="{{ url_for('chat_unread_count', job_id=hired_job.job_id, application_id=hired_job.application_id) }}">
+                  Chat Employer
+                  <span class="unread-count" data-unread-count {% if not hired_job.unread_count %}hidden{% endif %}>{{ hired_job.unread_count }} unread</span>
+                </a>
+              </div>
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state dashboard-empty" role="status">
+          <h3>No hired jobs yet</h3>
+          <p>When an employer hires you, the job and its details will appear here.</p>
+          <a class="button button-primary" href="{{ url_for('jobs') }}">Explore available jobs</a>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}

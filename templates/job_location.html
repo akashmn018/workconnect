@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block title %}Work location | {{ job.title }} | WorkConnect{% endblock %}
+{% block description %}Private work location details for {{ job.title }} on WorkConnect.{% endblock %}
+
+{% block content %}
+  <section class="page-intro dashboard-intro">
+    <div class="container">
+      <a class="back-link" href="{{ back_url }}"><span aria-hidden="true">←</span> Back</a>
+      <p class="eyebrow">Private work location</p>
+      <h1>{{ job.title }}</h1>
+      <p>Only this job’s employer and hired worker can view the exact address and map.</p>
+    </div>
+  </section>
+
+  <section class="section dashboard-section" aria-labelledby="job-location-heading">
+    <div class="container job-location-container">
+      <article class="job-location-card">
+        <div class="job-location-heading">
+          <div>
+            <p class="eyebrow">Work site</p>
+            <h2 id="job-location-heading">Location details</h2>
+          </div>
+          {% if has_exact_location %}
+            <a
+              class="button button-primary"
+              href="https://www.google.com/maps/dir/?api=1&amp;destination={{ job.destination|urlencode }}&amp;travelmode=driving"
+              target="_blank"
+              rel="noopener noreferrer">Open Google Maps navigation</a>
+          {% endif %}
+        </div>
+
+        {% if has_exact_location %}
+          <p class="job-work-address">{{ job.work_address or job.destination }}</p>
+          <figure class="job-map-figure">
+            <img
+              class="job-map-image"
+              src="{{ map_image_url }}"
+              alt="Map showing the work location for {{ job.title }}"
+              loading="eager"
+              data-job-map>
+            <figcaption data-map-feedback role="status" hidden>
+              The map preview is unavailable. You can still open navigation in Google Maps.
+            </figcaption>
+          </figure>
+
+          {% if job.latitude is not none and job.longitude is not none %}
+            <form
+              class="job-route-estimate"
+              data-route-estimate
+              data-estimate-url="{{ estimate_url }}"
+              method="post">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="button button-secondary" type="submit">
+                Estimate distance and travel time
+              </button>
+              <p data-estimate-feedback role="status" aria-live="polite">
+                Your device location is sent to Google only after you choose this button and is not saved by WorkConnect.
+              </p>
+            </form>
+          {% else %}
+            <p class="job-location-note">
+              Travel estimates are unavailable because this job does not have coordinates.
+            </p>
+          {% endif %}
+        {% else %}
+          <div class="empty-state" role="status">
+            <h3>No exact work location has been added</h3>
+            <p>The employer has not shared an address or coordinates for this job yet.</p>
+          </div>
+        {% endif %}
+      </article>
+    </div>
+  </section>
+{% endblock %}

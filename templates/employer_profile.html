@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+
+{% block title %}Edit employer profile | WorkConnect{% endblock %}
+{% block description %}Update your employer contact and organization profile.{% endblock %}
+
+{% block content %}
+  <section class="section auth-section">
+    <div class="container auth-container">
+      <a class="back-link" href="{{ url_for('employer_dashboard') }}">← Back to dashboard</a>
+      <div class="auth-card profile-card">
+        <div class="auth-heading">
+          <p class="eyebrow">Your employer profile</p>
+          <h1>Edit your profile</h1>
+          <p>Keep your contact and organization details current for local workers.</p>
+        </div>
+
+        {% if error %}
+          <div class="auth-error" id="form-error" role="alert">{{ error }}</div>
+        {% endif %}
+
+        <section class="employer-phone-settings" aria-labelledby="phone-settings-title">
+          <h2 id="phone-settings-title">Verified phone number</h2>
+          <p>Only workers hired for your jobs can view and call a verified number.</p>
+          {% if employer.phone_verified_at %}
+            <p class="phone-verification-status" role="status">
+              Verified: <strong>{{ employer.phone_number }}</strong>
+            </p>
+          {% elif employer.phone_number %}
+            <p class="phone-verification-status" role="status">
+              This number is not verified and is hidden from workers.
+            </p>
+          {% else %}
+            <p class="phone-verification-status" role="status">
+              Add a phone number and verify it before hired workers can contact you by phone.
+            </p>
+          {% endif %}
+
+          <form
+            class="auth-form phone-verification-form"
+            action="{{ url_for('send_employer_phone_verification') }}"
+            method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="auth-field">
+              <label for="employer-phone">Phone number</label>
+              <input
+                id="employer-phone"
+                name="phone_number"
+                type="tel"
+                value="{{ employer.phone_number or '' }}"
+                placeholder="+14155552671"
+                autocomplete="tel"
+                maxlength="20"
+                required>
+              <small>Use international format, including the leading + and country code.</small>
+            </div>
+            <button class="button button-secondary auth-submit" type="submit">Send verification code</button>
+          </form>
+
+          {% if employer.phone_number and not employer.phone_verified_at %}
+            <form
+              class="auth-form phone-verification-form"
+              action="{{ url_for('verify_employer_phone') }}"
+              method="post">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <div class="auth-field">
+                <label for="phone-verification-code">Verification code</label>
+                <input
+                  id="phone-verification-code"
+                  name="verification_code"
+                  type="text"
+                  inputmode="numeric"
+                  autocomplete="one-time-code"
+                  pattern="[0-9]{4,10}"
+                  maxlength="10"
+                  required>
+              </div>
+              <button class="button button-primary auth-submit" type="submit">Verify phone number</button>
+            </form>
+          {% endif %}
+        </section>
+
+        <form class="auth-form" action="{{ url_for('employer_profile') }}" method="post" {% if error %}aria-describedby="form-error"{% endif %}>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+          <div class="auth-field">
+            <label for="employer-contact-name">Contact name</label>
+            <input id="employer-contact-name" name="contact_name" type="text" value="{{ employer.contact_name }}" maxlength="120" autocomplete="name" required>
+          </div>
+
+          <div class="auth-field">
+            <label for="organization-name">Organization name <span class="field-optional">(optional)</span></label>
+            <input id="organization-name" name="organization_name" type="text" value="{{ employer.organization_name or '' }}" maxlength="150" autocomplete="organization">
+          </div>
+
+          <div class="auth-field">
+            <label for="employer-location">Location <span class="field-optional">(optional)</span></label>
+            <input id="employer-location" name="location" type="text" value="{{ employer.location or '' }}" maxlength="150" autocomplete="address-level2">
+          </div>
+
+          <button class="button button-primary auth-submit" type="submit">Save profile</button>
+        </form>
+
+        {% include "profile_reviews.html" %}
+      </div>
+    </div>
+  </section>
+{% endblock %}

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+
+{% block title %}Worker verification review | WorkConnect{% endblock %}
+{% block description %}Review pending worker identity verification requests.{% endblock %}
+
+{% block content %}
+  <section class="page-intro dashboard-intro">
+    <div class="container">
+      <p class="eyebrow">Administrator workspace</p>
+      <h1>Worker verification requests</h1>
+      <p>Identity documents are private. Only authorized administrators can download them.</p>
+    </div>
+  </section>
+
+  <section class="section dashboard-section" aria-labelledby="verification-requests-heading">
+    <div class="container admin-verifications">
+      <div class="dashboard-section-heading">
+        <div>
+          <p class="eyebrow">Review queue</p>
+          <h2 id="verification-requests-heading">
+            {{ verification_requests|length }} pending request{% if verification_requests|length != 1 %}s{% endif %}
+          </h2>
+        </div>
+      </div>
+
+      {% if verification_requests %}
+        <div class="verification-request-list">
+          {% for verification in verification_requests %}
+            <article class="verification-request-card">
+              <div class="verification-request-details">
+                <h3>{{ verification.name }}</h3>
+                <p><a href="mailto:{{ verification.email }}">{{ verification.email }}</a></p>
+                <p class="application-date">Submitted {{ verification.verification_submitted_at }}</p>
+                <a
+                  class="button button-secondary"
+                  href="{{ url_for('admin_verification_document', worker_user_id=verification.user_id) }}">
+                  Download identity document
+                </a>
+              </div>
+
+              <form
+                class="verification-review-form"
+                action="{{ url_for('review_worker_verification', worker_user_id=verification.user_id) }}"
+                method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label for="rejection-reason-{{ verification.user_id }}">Rejection reason</label>
+                <textarea
+                  id="rejection-reason-{{ verification.user_id }}"
+                  name="rejection_reason"
+                  rows="3"
+                  maxlength="1000"
+                  aria-describedby="rejection-reason-help-{{ verification.user_id }}"></textarea>
+                <small class="field-help" id="rejection-reason-help-{{ verification.user_id }}">
+                  Required only when rejecting; shown privately to the worker.
+                </small>
+                <div class="verification-review-actions">
+                  <button class="button button-primary" type="submit" name="decision" value="approve">
+                    Approve
+                  </button>
+                  <button class="button button-secondary" type="submit" name="decision" value="reject">
+                    Reject
+                  </button>
+                </div>
+              </form>
+            </article>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state dashboard-empty" role="status">
+          <h3>No pending verification requests</h3>
+          <p>New worker submissions will appear here.</p>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}

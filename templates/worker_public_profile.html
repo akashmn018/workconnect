@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}{{ worker.name }} | WorkConnect{% endblock %}
+{% block description %}View {{ worker.name }}’s worker profile, ratings, and reviews.{% endblock %}
+
+{% block content %}
+  <section class="page-intro dashboard-intro">
+    <div class="container public-profile-intro">
+      <a class="back-link" href="{{ url_for('employer_dashboard') if session.get('account_type') == 'employer' else url_for('worker_hired_jobs') }}">
+        <span aria-hidden="true">←</span> Back
+      </a>
+      <div class="profile-avatar public-profile-avatar worker-public-photo" data-profile-avatar>
+        {% if worker.profile_photo_path %}
+          <img
+            src="{{ url_for('worker_profile_photo', user_id=worker.user_id) }}"
+            alt="Profile photo of {{ worker.name }}"
+            data-profile-photo>
+        {% endif %}
+        <span data-profile-avatar-fallback aria-hidden="true" {% if worker.profile_photo_path %}hidden{% endif %}>
+          {{ worker.name[0]|upper if worker.name else '?' }}
+        </span>
+      </div>
+      <p class="eyebrow">Professional worker profile</p>
+      <div class="public-profile-name">
+        <h1>{{ worker.name }}</h1>
+        {% if worker.verification_status == 'verified' %}
+          <span class="verified-badge" aria-label="Identity verified">✓ Identity verified</span>
+        {% endif %}
+      </div>
+      <div class="public-profile-facts">
+        <p><span class="profile-detail-icon" aria-hidden="true">⌖</span> {{ worker.location|default('Location not provided', true) }}</p>
+        {% if worker.experience_years is not none %}
+          <p><span class="profile-detail-icon" aria-hidden="true">◷</span> {{ worker.experience_years }} year{% if worker.experience_years != 1 %}s{% endif %} of experience</p>
+        {% endif %}
+        {% if worker.contact_email %}
+          <p><span class="profile-detail-icon" aria-hidden="true">@</span> <a href="mailto:{{ worker.contact_email }}">{{ worker.contact_email }}</a></p>
+        {% else %}
+          <p class="profile-contact-private"><span class="profile-detail-icon" aria-hidden="true">◎</span> Contact details are private</p>
+        {% endif %}
+      </div>
+      {% if worker.skills_list %}
+        <div class="public-profile-skills">
+          <h2>Skills &amp; expertise</h2>
+          <ul class="profile-skill-chips">
+            {% for skill in worker.skills_list %}
+              <li>{{ skill }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="section dashboard-section">
+    <div class="container public-profile-content">
+      <section class="profile-surface profile-public-history" aria-labelledby="public-work-history-heading">
+        <div class="profile-section-heading">
+          <div>
+            <p class="eyebrow">WorkConnect track record</p>
+            <h2 id="public-work-history-heading">Completed jobs</h2>
+          </div>
+          <span class="profile-history-count">{{ completed_jobs|length }} shown</span>
+        </div>
+        {% if completed_jobs %}
+          <div class="profile-work-history-list">
+            {% for work_item in completed_jobs %}
+              <article class="profile-work-history-item">
+                <span class="profile-history-icon" aria-hidden="true">✓</span>
+                <div class="profile-work-history-details">
+                  <h3>{{ work_item.title }}</h3>
+                  <p>{{ work_item.location }}</p>
+                  {% if work_item.completed_at_label %}<p>Completed {{ work_item.completed_at_label }}</p>{% endif %}
+                </div>
+                <span class="status-badge">Completed</span>
+              </article>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="profile-empty-state" role="status">
+            <h3>No completed jobs to show yet</h3>
+            <p>Employer-confirmed work completion records will appear here as they are recorded.</p>
+          </div>
+        {% endif %}
+      </section>
+      {% include "profile_reviews.html" %}
+      {% include "review_opportunities.html" %}
+    </div>
+  </section>
+{% endblock %}

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}Log in | WorkConnect{% endblock %}
+{% block description %}Log in to your WorkConnect account.{% endblock %}
+
+{% block content %}
+  <section class="section auth-section">
+    <div class="container auth-container">
+      <div class="auth-card">
+        <div class="auth-heading">
+          <p class="eyebrow">Welcome back</p>
+          <h1>Log in to WorkConnect</h1>
+          <p>Sign in to continue connecting with your community.</p>
+        </div>
+
+        {% if error %}
+          <div class="auth-error" id="form-error" role="alert">{{ error }}</div>
+        {% endif %}
+
+        <form class="auth-form" action="/login" method="post" {% if error %}aria-describedby="form-error"{% endif %}>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="auth-field">
+            <label for="login-email">Email address</label>
+            <input
+              id="login-email"
+              name="email"
+              type="email"
+              value="{{ email|default('') }}"
+              autocomplete="email"
+              required>
+          </div>
+
+          <div class="auth-field">
+            <label for="login-password">Password</label>
+            <input
+              id="login-password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required>
+          </div>
+
+          <button class="button button-primary auth-submit" type="submit">Log in</button>
+        </form>
+
+        <p class="auth-switch">New to WorkConnect? <a href="/register">Create an account</a></p>
+      </div>
+    </div>
+  </section>
+{% endblock %}

@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+
+{% block title %}Create an account | WorkConnect{% endblock %}
+{% block description %}Create a WorkConnect account as a worker or employer.{% endblock %}
+
+{% block content %}
+  <section class="section auth-section">
+    <div class="container auth-container">
+      <div class="auth-card">
+        <div class="auth-heading">
+          <p class="eyebrow">Get started with WorkConnect</p>
+          <h1>Create your account</h1>
+          <p>Join your local community and connect with nearby work.</p>
+        </div>
+
+        {% if error %}
+          <div class="auth-error" id="form-error" role="alert">{{ error }}</div>
+        {% endif %}
+
+        <form class="auth-form" action="/register" method="post" enctype="multipart/form-data" {% if error %}aria-describedby="form-error"{% endif %}>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="auth-field">
+            <label for="register-name">Full name</label>
+            <input
+              id="register-name"
+              name="name"
+              type="text"
+              value="{{ name|default('') }}"
+              autocomplete="name"
+              required>
+          </div>
+
+          <div class="auth-field">
+            <label for="register-email">Email address</label>
+            <input
+              id="register-email"
+              name="email"
+              type="email"
+              value="{{ email|default('') }}"
+              autocomplete="email"
+              required>
+          </div>
+
+          <div class="auth-field">
+            <label for="register-password">Password</label>
+            <input
+              id="register-password"
+              name="password"
+              type="password"
+              autocomplete="new-password"
+              required>
+          </div>
+
+          <div class="auth-field">
+            <label for="account-type">I’m joining as a</label>
+            <select id="account-type" name="account_type" required>
+              <option value="" disabled {% if not account_type|default('') %}selected{% endif %}>Choose account type</option>
+              <option value="worker" {% if account_type|default('') == 'worker' %}selected{% endif %}>Worker</option>
+              <option value="employer" {% if account_type|default('') == 'employer' %}selected{% endif %}>Employer</option>
+            </select>
+          </div>
+
+          <div
+            class="auth-field profile-photo-field"
+            data-worker-photo-field
+            {% if account_type|default('') == 'employer' %}hidden{% endif %}>
+            <label for="register-profile-photo">Profile photo <span class="field-optional">(optional)</span></label>
+            <div class="profile-photo-control">
+              <div class="profile-photo-preview" data-profile-avatar>
+                <img data-profile-photo-preview alt="Selected profile photo preview" hidden>
+                <span data-profile-avatar-fallback aria-hidden="true">?</span>
+              </div>
+              <input
+                id="register-profile-photo"
+                name="profile_photo"
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                data-profile-photo-input
+                aria-describedby="register-profile-photo-help register-profile-photo-feedback">
+            </div>
+            <small class="field-help" id="register-profile-photo-help">JPG, JPEG, PNG or WEBP. Maximum file size: 5 MB.</small>
+            <small class="photo-upload-feedback" id="register-profile-photo-feedback" data-profile-photo-feedback role="status" aria-live="polite"></small>
+          </div>
+
+          <button class="button button-primary auth-submit" type="submit">Create account</button>
+        </form>
+
+        <p class="auth-switch">Already have an account? <a href="/login">Log in</a></p>
+      </div>
+    </div>
+  </section>
+{% endblock %}

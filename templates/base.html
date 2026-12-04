@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f6f7f4">
+    <title>{% block title %}WorkConnect{% endblock %}</title>
+    <meta name="description" content="{% block description %}Connecting local workers with nearby employers.{% endblock %}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="{{ url_for('static', filename='js/main.js') }}" defer></script>
+  </head>
+  <body class="{% block body_class %}{% endblock %}{% if session.get('user_id') %} authenticated{% endif %}">
+    <a class="skip-link" href="#main-content">Skip to content</a>
+    <header class="site-header">
+      <div class="container header-content">
+        <a class="brand" href="{{ url_for('home') }}" aria-label="WorkConnect home">
+          <span class="brand-mark" aria-hidden="true">W</span>
+          <span>WorkConnect</span>
+        </a>
+        <button class="menu-toggle" type="button" aria-label="Open navigation menu" aria-controls="site-nav" aria-expanded="false">
+          <span class="menu-icon" aria-hidden="true"></span>
+        </button>
+        <nav class="site-nav" id="site-nav" aria-label="Main navigation">
+          {% if session.get('user_id') %}
+            {% if session.get('is_admin') %}
+              <a href="{{ url_for('admin_verifications') }}">Admin verification</a>
+            {% elif session.get('account_type') == 'worker' %}
+              <a href="{{ url_for('jobs') }}">Find Local Jobs</a>
+              <a href="{{ url_for('worker_dashboard') }}#applications">My Applications</a>
+              <a href="{{ url_for('worker_profile') }}">My Profile</a>
+              <a href="{{ url_for('worker_hired_jobs') }}">My Work History</a>
+              <a href="{{ url_for('worker_dashboard') }}">Dashboard</a>
+              <a href="{{ url_for('worker_earnings') }}">My earnings</a>
+            {% elif session.get('account_type') == 'employer' %}
+              <a href="{{ url_for('employer_dashboard') }}#manage-applications">Hire Workers</a>
+              <a href="{{ url_for('new_job') }}">Post a Job</a>
+              <a href="{{ url_for('employer_dashboard') }}#posted-jobs">My Posted Jobs</a>
+              <a href="{{ url_for('employer_dashboard') }}#manage-applications">Manage Applications</a>
+              <a href="{{ url_for('employer_dashboard') }}">Dashboard</a>
+            {% endif %}
+            <form class="nav-logout-form" action="{{ url_for('logout') }}" method="post">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="nav-logout" type="submit">Log out</button>
+            </form>
+          {% else %}
+            <a href="{{ url_for('jobs') }}">Find jobs</a>
+            <a href="{{ url_for('home') }}#for-workers">For workers</a>
+            <a href="{{ url_for('home') }}#post-a-job">For employers</a>
+            <a class="nav-login" href="{{ url_for('login') }}">Login</a>
+            <a class="nav-register" href="{{ url_for('register') }}">Register</a>
+          {% endif %}
+        </nav>
+      </div>
+    </header>
+
+    <main id="main-content">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          <div class="container flash-messages" aria-live="polite">
+            {% for category, message in messages %}
+              <p class="flash-message flash-{{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>
+            {% endfor %}
+          </div>
+        {% endif %}
+      {% endwith %}
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-content">
+        <a class="brand footer-brand" href="{{ url_for('home') }}">
+          <span class="brand-mark" aria-hidden="true">W</span>
+          <span>WorkConnect</span>
+        </a>
+        <p>Bringing local work and local talent together.</p>
+        <small>&copy; 2026 WorkConnect. A college project.</small>
+      </div>
+    </footer>
+  </body>
+</html>

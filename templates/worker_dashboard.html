@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+
+{% block title %}Worker dashboard | WorkConnect{% endblock %}
+{% block description %}Review your WorkConnect profile and job applications.{% endblock %}
+
+{% block content %}
+  <section class="page-intro dashboard-intro">
+    <div class="container">
+      <p class="eyebrow">Your WorkConnect</p>
+      <h1>Welcome, {{ worker.name }}</h1>
+      <p>Keep track of your profile and the jobs you’ve applied for.</p>
+    </div>
+  </section>
+
+  <section class="section dashboard-section">
+    <div class="container dashboard-layout">
+      <aside class="worker-profile" aria-labelledby="profile-title">
+        <div class="profile-avatar" data-profile-avatar>
+          {% if worker.profile_photo_path %}
+            <img
+              src="{{ url_for('worker_profile_photo', user_id=worker.user_id) }}"
+              alt="Profile photo of {{ worker.name }}"
+              data-profile-photo>
+          {% endif %}
+          <span data-profile-avatar-fallback aria-hidden="true" {% if worker.profile_photo_path %}hidden{% endif %}>
+            {{ worker.name[0]|upper if worker.name else '?' }}
+          </span>
+        </div>
+        <h2 id="profile-title">{{ worker.name }}</h2>
+        <p class="profile-location">
+          <span aria-hidden="true">●</span>
+          {{ worker.location|default('Location not added yet', true) }}
+        </p>
+
+        <div class="profile-skills">
+          <h3>Your skills</h3>
+          {% if worker.skills %}
+            <ul class="skill-list">
+              {% for skill in worker.skills %}
+                <li>{{ skill }}</li>
+              {% endfor %}
+            </ul>
+          {% else %}
+            <p class="profile-hint">Add your skills to help employers find you.</p>
+          {% endif %}
+        </div>
+        <a class="profile-edit-link" href="{{ url_for('worker_profile') }}">Edit profile</a>
+      </aside>
+
+      <div class="applications-panel" id="applications">
+        {% set verification_status = worker.verification_status|default('not_verified') %}
+        <section class="verification-panel" id="profile-verification" aria-labelledby="verification-heading">
+          <div class="dashboard-section-heading">
+            <div>
+              <p class="eyebrow">Build trust with employers</p>
+              <h2 id="verification-heading">Identity verification</h2>
+            </div>
+            {% if verification_status == 'verified' %}
+              <span class="verified-badge" aria-label="Identity verified">✓ Identity verified</span>
+            {% elif verification_status == 'pending' %}
+              <span class="verification-status verification-status-pending">Pending identity review</span>
+            {% else %}
+              <span class="verification-status">Identity not verified</span>
+            {% endif %}
+          </div>
+
+          {% if verification_status == 'verified' %}
+            <p>Your identity has been reviewed and approved by a WorkConnect administrator. This does not confirm a job arrival.</p>
+          {% elif verification_status == 'pending' %}
+            <p>Your document is securely queued for review. We’ll update your status when a decision is made.</p>
+          {% else %}
+            {% if worker.verification_rejection_reason %}
+              <div class="verification-rejection" role="status">
+                <strong>Action needed</strong>
+                <p>{{ worker.verification_rejection_reason }}</p>
+              </div>
+            {% endif %}
+            <p>Submit one identity document for review. Only authorized administrators can access it.</p>
+            <form
+              class="verification-upload-form"
+              action="{{ url_for('submit_worker_verification') }}"
+              method="post"
+              enctype="multipart/form-data">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <label for="verification-document">Identity document</label>
+              <input
+                id="verification-document"
+                name="verification_document"
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+                required>
+              <small class="field-help">PDF, JPG, JPEG, PNG or WEBP. Maximum file size: 10 MB.</small>
+              <button class="button button-primary" type="submit">Submit for verification</button>
+            </form>
+          {% endif %}
+          {% if worker.verification_reviewed_at %}
+            <p class="verification-reviewed-date">
+              Reviewed {{ worker.verification_reviewed_at.strftime('%b %d, %Y') }}
+            </p>
+          {% endif %}
+          <p>Identity verification and a job-specific arrival check-in are separate checks.</p>
+        </section>
+
+        <div class="dashboard-section-heading">
+          <div>
+            <p class="eyebrow">Your activity</p>
+            <h2>Application history</h2>
+          </div>
+          <a class="button button-primary" href="{{ url_for('jobs') }}">Browse jobs</a>
+        </div>
+
+        {% if applications %}
+          <div class="application-list">
+            {% for application in applications %}
+              <article class="application-card">
+                <div class="application-details">
+                  <h3>{{ application.job_title }}</h3>
+                  <p class="application-employer">{{ application.employer }}</p>
+                  <p class="application-date">Applied {{ application.applied_at }}</p>
+                </div>
+                <div class="application-status">
+                  <span class="status-label">Status</span>
+                  <span class="status-badge">{{ application.status }}</span>
+                </div>
+                <a class="application-view-link" href="{{ url_for('job_detail', job_id=application.job_id) }}" aria-label="View job: {{ application.job_title }}">View job</a>
+              </article>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="empty-state dashboard-empty" role="status">
+            <span class="empty-state-icon" aria-hidden="true">＋</span>
+            <h3>No applications yet</h3>
+            <p>When you apply for a job, you’ll find it here along with its current status.</p>
+            <a class="button button-secondary" href="{{ url_for('jobs') }}">Explore available jobs</a>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+{% endblock %}

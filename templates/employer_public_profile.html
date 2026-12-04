@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block title %}{{ employer.organization_name }} | WorkConnect{% endblock %}
+{% block description %}View {{ employer.organization_name }}’s employer profile, ratings, and reviews.{% endblock %}
+
+{% block content %}
+  <section class="page-intro dashboard-intro">
+    <div class="container public-profile-intro">
+      <a class="back-link" href="{{ url_for('worker_hired_jobs') if session.get('account_type') == 'worker' else url_for('employer_dashboard') }}">
+        <span aria-hidden="true">←</span> Back
+      </a>
+      <p class="eyebrow">Employer profile</p>
+      <h1>{{ employer.organization_name }}</h1>
+      <p>Contact: {{ employer.name }}</p>
+      {% if employer.location %}
+        <p>{{ employer.location }}</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="section dashboard-section">
+    <div class="container public-profile-content">
+      {% include "profile_reviews.html" %}
+      {% include "review_opportunities.html" %}
+    </div>
+  </section>
+{% endblock %}

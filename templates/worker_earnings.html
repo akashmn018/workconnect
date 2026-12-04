@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+
+{% block title %}My earnings | WorkConnect{% endblock %}
+{% block description %}Review pending and completed WorkConnect payments in INR.{% endblock %}
+
+{% block content %}
+  <section class="page-intro dashboard-intro">
+    <div class="container">
+      <a class="back-link" href="{{ url_for('worker_hired_jobs') }}"><span aria-hidden="true">←</span> Back to hired jobs</a>
+      <p class="eyebrow">Your WorkConnect</p>
+      <h1>My earnings</h1>
+      <p>Track verified job payments and cash receipts confirmed by you.</p>
+    </div>
+  </section>
+
+  <section class="section dashboard-section" aria-labelledby="earnings-heading">
+    <div class="container worker-earnings">
+      <div class="dashboard-section-heading">
+        <div>
+          <p class="eyebrow">INR payment summary</p>
+          <h2 id="earnings-heading">Earnings overview</h2>
+        </div>
+      </div>
+
+      <div class="earnings-summary" aria-label="Earnings totals">
+        <article class="earnings-summary-card">
+          <span>Total earnings</span>
+          <strong>{{ earnings_totals.total_amount_label }}</strong>
+          <small>Completed plus pending verified-work payments</small>
+        </article>
+        <article class="earnings-summary-card">
+          <span>Pending</span>
+          <strong>{{ earnings_totals.pending_amount_label }}</strong>
+          <small>Includes cash awaiting your confirmation</small>
+        </article>
+        <article class="earnings-summary-card">
+          <span>Completed</span>
+          <strong>{{ earnings_totals.completed_amount_label }}</strong>
+          <small>Only confirmed cash or verified online payments</small>
+        </article>
+      </div>
+
+      <section class="earnings-history" aria-labelledby="payment-history-heading">
+        <h2 id="payment-history-heading">Payment history</h2>
+        {% if payments %}
+          <div class="earnings-payment-list">
+            {% for payment in payments %}
+              <article class="earnings-payment-card">
+                <div class="earnings-payment-heading">
+                  <div>
+                    <h3>{{ payment.job_title }}</h3>
+                    <p>{{ payment.employer_name }}</p>
+                  </div>
+                  <span class="status-badge">{{ payment.status_label }}</span>
+                </div>
+                <dl class="earnings-payment-facts">
+                  <div>
+                    <dt>Amount</dt>
+                    <dd>{{ payment.amount_label }}</dd>
+                  </div>
+                  <div>
+                    <dt>Method</dt>
+                    <dd>{{ payment.payment_method_label }}</dd>
+                  </div>
+                  <div>
+                    <dt>Recorded</dt>
+                    <dd>{{ payment.created_at_label }}</dd>
+                  </div>
+                  {% if payment.paid_at_label %}
+                    <div>
+                      <dt>Paid</dt>
+                      <dd>{{ payment.paid_at_label }}</dd>
+                    </div>
+                  {% endif %}
+                  {% if payment.employer_marked_paid_at_label and payment.status != 'completed' %}
+                    <div>
+                      <dt>Cash marked paid</dt>
+                      <dd>{{ payment.employer_marked_paid_at_label }}</dd>
+                    </div>
+                  {% endif %}
+                  {% if payment.payment_method == 'razorpay' and payment.status == 'pending' %}
+                    <div>
+                      <dt>Online order created</dt>
+                      <dd>{{ payment.updated_at_label }}</dd>
+                    </div>
+                  {% endif %}
+                  {% if payment.transaction_id %}
+                    <div class="earnings-transaction-id">
+                      <dt>Transaction ID</dt>
+                      <dd>{{ payment.transaction_id }}</dd>
+                    </div>
+                  {% elif payment.gateway_order_id %}
+                    <div class="earnings-transaction-id">
+                      <dt>Razorpay order ID</dt>
+                      <dd>{{ payment.gateway_order_id }}</dd>
+                    </div>
+                  {% endif %}
+                </dl>
+                {% if payment.status == 'awaiting_worker_confirmation' and payment.payment_method == 'cash' %}
+                  <form
+                    action="{{ url_for('confirm_cash_payment', job_id=payment.job_id, application_id=payment.application_id) }}"
+                    method="post"
+                    data-work-transition-form
+                    data-loading-label="Confirming…"
+                    data-loading-message="Confirming cash receipt…">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="button button-primary" type="submit">Confirm Cash Received</button>
+                    <p class="transition-status" data-transition-status role="status" aria-live="polite"></p>
+                  </form>
+                {% endif %}
+              </article>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="empty-state dashboard-empty" role="status">
+            <h3>No earnings recorded yet</h3>
+            <p>Payments will appear here after an employer verifies your completed work.</p>
+            <a class="button button-secondary" href="{{ url_for('worker_hired_jobs') }}">View hired jobs</a>
+          </div>
+        {% endif %}
+      </section>
+    </div>
+  </section>
+{% endblock %}

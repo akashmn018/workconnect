@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+
+{% block title %}Access restricted | WorkConnect{% endblock %}
+{% block description %}This WorkConnect feature is not available to your account.{% endblock %}
+
+{% block content %}
+  <section class="section">
+    <div class="container empty-state" role="alert">
+      <span class="empty-state-icon" aria-hidden="true">!</span>
+      <p class="eyebrow">Access restricted</p>
+      <h1>This feature isn’t available to your account.</h1>
+      <p>Your account doesn’t have permission to access this page.</p>
+      {% if session.get('account_type') == 'worker' %}
+        <a class="button button-primary" href="{{ url_for('worker_dashboard') }}">Return to your dashboard</a>
+      {% elif session.get('account_type') == 'employer' %}
+        <a class="button button-primary" href="{{ url_for('employer_dashboard') }}">Return to your dashboard</a>
+      {% else %}
+        <a class="button button-primary" href="{{ url_for('home') }}">Return to WorkConnect</a>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}

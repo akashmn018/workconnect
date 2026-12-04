@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+
+{% block title %}{% if editing %}Edit job{% else %}Post a job{% endif %} | WorkConnect{% endblock %}
+{% block description %}{% if editing %}Update your local job post.{% else %}Create a local job post on WorkConnect.{% endif %}{% endblock %}
+
+{% block content %}
+  <section class="section employer-form-section">
+    <div class="container employer-form-container">
+      <a class="back-link" href="{{ url_for('employer_dashboard') }}"><span aria-hidden="true">←</span> Back to dashboard</a>
+      <div class="employer-form-card">
+        <div class="auth-heading">
+          <p class="eyebrow">Reach local workers</p>
+          <h1>{% if editing %}Edit job post{% else %}Post a job{% endif %}</h1>
+          <p>Share the details workers need to decide if this opportunity is right for them.</p>
+        </div>
+
+        {% if error %}
+          <div class="auth-error" id="form-error" role="alert">{{ error }}</div>
+        {% endif %}
+
+        <form class="employer-job-form" action="{% if editing %}{{ url_for('edit_job', job_id=job_id) }}{% else %}{{ url_for('new_job') }}{% endif %}" method="post" {% if error %}aria-describedby="form-error"{% endif %}>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="auth-field">
+            <label for="job-title">Job title</label>
+            <input
+              id="job-title"
+              name="title"
+              type="text"
+              value="{{ form_data.title|default('') if form_data else '' }}"
+              autocomplete="organization-title"
+              maxlength="100"
+              required>
+          </div>
+
+          <div class="auth-field">
+            <label for="job-category">Category <span class="optional-label">(optional)</span></label>
+            <input
+              id="job-category"
+              name="category"
+              type="text"
+              value="{{ form_data.category|default('') if form_data else '' }}"
+              maxlength="80"
+              placeholder="For example: Construction">
+          </div>
+
+          <div class="auth-field">
+            <label for="job-description">Job description</label>
+            <textarea
+              id="job-description"
+              name="description"
+              rows="6"
+              minlength="20"
+              maxlength="3000"
+              aria-describedby="description-help"
+              required>{{ form_data.description|default('') if form_data else '' }}</textarea>
+            <small class="field-help" id="description-help">Include the main tasks and any useful experience.</small>
+          </div>
+
+          <div class="auth-field">
+            <label for="required-skills">Required skills</label>
+            <input
+              id="required-skills"
+              name="required_skills"
+              type="text"
+              value="{{ form_data.required_skills|default('') if form_data else '' }}"
+              placeholder="For example: painting, lifting, gardening"
+              maxlength="250"
+              aria-describedby="skills-help"
+              required>
+            <small class="field-help" id="skills-help">Separate skills with commas.</small>
+          </div>
+
+          <div class="employer-form-grid">
+            <div class="auth-field">
+              <label for="daily-wage">Daily wage (₹)</label>
+              <input
+                id="daily-wage"
+                name="daily_wage"
+                type="number"
+                value="{{ form_data.daily_wage|default('') if form_data else '' }}"
+                min="1"
+                max="99999999.99"
+                step="0.01"
+                inputmode="decimal"
+                required>
+            </div>
+
+            <div class="auth-field">
+              <label for="working-hours">Working hours</label>
+              <input
+                id="working-hours"
+                name="working_hours"
+                type="text"
+                value="{{ form_data.working_hours|default('') if form_data else '' }}"
+                placeholder="For example: 9 AM–5 PM"
+                maxlength="80"
+                required>
+            </div>
+
+            <div class="auth-field">
+              <label for="job-location">Location</label>
+              <input
+                id="job-location"
+                name="location"
+                type="text"
+                value="{{ form_data.location|default('') if form_data else '' }}"
+                autocomplete="address-level2"
+                maxlength="150"
+                required>
+            </div>
+
+            <div class="auth-field employer-location-address">
+              <label for="work-address">Exact work address <span class="optional-label">(optional)</span></label>
+              <input
+                id="work-address"
+                name="work_address"
+                type="text"
+                value="{{ form_data.work_address|default('') if form_data else '' }}"
+                autocomplete="street-address"
+                maxlength="255"
+                aria-describedby="work-address-help">
+              <small class="field-help" id="work-address-help">This address is shared only with you and workers hired for this job.</small>
+            </div>
+
+            <div class="auth-field">
+              <label for="job-latitude">Latitude <span class="optional-label">(optional)</span></label>
+              <input
+                id="job-latitude"
+                name="latitude"
+                type="number"
+                value="{{ form_data.latitude|default('') if form_data else '' }}"
+                min="-90"
+                max="90"
+                step="any"
+                inputmode="decimal"
+                aria-describedby="job-coordinates-help">
+            </div>
+
+            <div class="auth-field">
+              <label for="job-longitude">Longitude <span class="optional-label">(optional)</span></label>
+              <input
+                id="job-longitude"
+                name="longitude"
+                type="number"
+                value="{{ form_data.longitude|default('') if form_data else '' }}"
+                min="-180"
+                max="180"
+                step="any"
+                inputmode="decimal"
+                aria-describedby="job-coordinates-help">
+            </div>
+
+            <p class="field-help employer-location-help" id="job-coordinates-help">Enter both coordinates together to show an accurate map and enable travel estimates.</p>
+
+            <div class="auth-field">
+              <label for="application-deadline">Application deadline</label>
+              <input
+                id="application-deadline"
+                name="deadline"
+                type="date"
+                value="{{ form_data.deadline|default('') if form_data else '' }}"
+                required>
+            </div>
+          </div>
+
+          <div class="employer-form-actions">
+            <button class="button button-primary auth-submit" type="submit">{% if editing %}Save changes{% else %}Publish job{% endif %}</button>
+            <a class="filter-reset" href="{{ url_for('employer_dashboard') }}">Cancel</a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
+{% endblock %}

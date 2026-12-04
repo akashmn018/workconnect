@@ -1,0 +1,32 @@
+backend/uploads/worker_profiles/
+backend/uploads/identity_verifications/
+
+# Local secrets and environment configuration
+.env
+.env.*
+!.env.example
+
+# Python bytecode, test output, and virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+env/
+ENV/
+
+# Private uploads, local seed records, and runtime artifacts
+uploads/
+backend/uploads/
+backend/seed.sql
+instance/
+*.log
+
+# Operating-system files
+.DS_Store
+Thumbs.db

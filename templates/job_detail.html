@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+
+{% block title %}{{ job.title }} | WorkConnect{% endblock %}
+{% block description %}Job details for {{ job.title }} at {{ job.employer }}.{% endblock %}
+
+{% block content %}
+  <section class="section detail-section">
+    <div class="container">
+      <a class="back-link" href="{{ url_for('jobs') }}"><span aria-hidden="true">←</span> Back to all jobs</a>
+      <div class="job-detail-layout">
+        <article class="job-detail-card">
+          <p class="eyebrow">{{ job.category|default('Local opportunity') }}</p>
+          <h1>{{ job.title }}</h1>
+          <p class="detail-employer">
+            {% if job.employer_user_id is defined %}
+              <a href="{{ url_for('employer_public_profile', user_id=job.employer_user_id) }}">
+                {{ job.employer }}
+              </a>
+            {% else %}
+              {{ job.employer }}
+            {% endif %}
+          </p>
+
+          <dl class="detail-facts">
+            <div>
+              <dt>Wage</dt>
+              <dd>{{ job.wage }}</dd>
+            </div>
+            <div>
+              <dt>Hours</dt>
+              <dd>{{ job.hours }}</dd>
+            </div>
+            <div>
+              <dt>Location</dt>
+              <dd>{{ job.location }}</dd>
+            </div>
+          </dl>
+
+          <section class="detail-description" aria-labelledby="description-title">
+            <h2 id="description-title">About this job</h2>
+            <p>{{ job.description }}</p>
+          </section>
+        </article>
+
+        <aside class="apply-card" aria-label="Job application">
+          <h2>Interested in this job?</h2>
+          <p>Review the details, then apply to let the employer know you’re interested.</p>
+          {% if job.is_open %}
+            {% if session.get('account_type') == 'worker' %}
+              {% if job.application_id %}
+                <p class="application-feedback" role="status">You’ve applied. Current status: {{ job.application_status_label }}.</p>
+              {% else %}
+                <form action="{{ url_for('apply_to_job', job_id=job.id) }}" method="post">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="button button-primary apply-button" type="submit">Apply</button>
+                </form>
+              {% endif %}
+            {% elif session.get('user_id') %}
+              <p class="application-feedback" role="status">Only worker accounts can apply to this job.</p>
+            {% else %}
+              <a class="button button-primary apply-button" href="{{ url_for('login') }}">Log in to apply</a>
+            {% endif %}
+            <p class="apply-note">Workers can apply to each job once.</p>
+          {% elif job.application_id %}
+            <p class="application-feedback" role="status">Applications are closed. Your status is {{ job.application_status_label }}.</p>
+          {% else %}
+            <p class="application-feedback" role="status">This job is no longer accepting applications.</p>
+          {% endif %}
+
+          {% if session.get('account_type') == 'worker' and job.application_status == 'hired' %}
+            <section class="arrival-confirmation" aria-labelledby="arrival-confirmation-heading">
+              <h3 id="arrival-confirmation-heading">Job arrival check-in</h3>
+              {% if job.arrival_verified_at %}
+                <p class="arrival-confirmed" role="status">
+                  Job arrival verified: Worker Successfully Verified{% if job.arrival_verified_at_label %} on {{ job.arrival_verified_at_label }}{% endif %}.
+                </p>
+              {% elif job.work_status != 'not_started' %}
+                <p class="arrival-status-line" role="status">
+                  This work predates employer arrival verification. Existing work can continue, but this record is not an employer-verified check-in.
+                </p>
+              {% else %}
+                <p><strong>{{ job.title }}</strong> · {{ job.location }}</p>
+                <p>Show your job-specific code to the employer at this location.</p>
+                {% if job.arrival_code_active %}
+                  <div class="arrival-code-panel">
+                    <p class="arrival-code-value" aria-label="Arrival verification code">{{ job.arrival_code }}</p>
+                    <img
+                      class="arrival-qr-code"
+                      src="{{ job.arrival_qr_data_url }}"
+                      alt="QR code for arrival verification on {{ job.title }}">
+                    <p class="arrival-code-expiry">
+                      Code expires {{ job.arrival_code_expires_at_label }}.
+                    </p>
+                  </div>
+                {% elif job.arrival_code_locked %}
+                  <p role="status">
+                    Code refresh is temporarily locked until {{ job.arrival_code_locked_until_label }}.
+                  </p>
+                {% else %}
+                  <p role="status">No active code. Generate a fresh code before check-in.</p>
+                {% endif %}
+                <form action="{{ url_for('refresh_worker_arrival_code', job_id=job.id) }}" method="post">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="button button-primary" type="submit">
+                    {% if job.arrival_code_active %}Refresh arrival code{% else %}Generate arrival code{% endif %}
+                  </button>
+                </form>
+              {% endif %}
+
+              {% if job.arrival_verified_at or job.work_status != 'not_started' %}
+                <p class="work-status-line">
+                  Work status: <strong>{{ job.work_status_label }}</strong>
+                  {% if job.work_started_at_label %}<span> · Started {{ job.work_started_at_label }}</span>{% endif %}
+                  {% if job.completion_requested_at_label %}<span> · Submitted {{ job.completion_requested_at_label }}</span>{% endif %}
+                  {% if job.work_verified_at_label %}<span> · Work completion verified {{ job.work_verified_at_label }}</span>{% endif %}
+                </p>
+
+                {% if job.latest_worker_notification_message %}
+                  <p class="worker-work-notification" role="status">
+                    {{ job.latest_worker_notification_message }}
+                    {% if job.latest_worker_notification_at_label %}<span>{{ job.latest_worker_notification_at_label }}</span>{% endif %}
+                  </p>
+                {% endif %}
+                {% if job.completion_problem_details %}
+                  <div class="reported-work-problem">
+                    <p><strong>Employer's reported problem</strong></p>
+                    <p>{{ job.completion_problem_details }}</p>
+                  </div>
+                {% endif %}
+
+                {% if job.work_status == 'not_started' %}
+                  <form
+                    action="{{ url_for('start_worker_work', job_id=job.id) }}"
+                    method="post"
+                    data-work-transition-form
+                    data-loading-label="Starting…"
+                    data-loading-message="Starting work…">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="button button-primary" type="submit">Start Work</button>
+                    <p class="transition-status" data-transition-status role="status" aria-live="polite"></p>
+                  </form>
+                {% elif job.work_status == 'in_progress' %}
+                  <form
+                    action="{{ url_for('request_worker_work_completion', job_id=job.id) }}"
+                    method="post"
+                    data-work-transition-form
+                    data-loading-label="Submitting…"
+                    data-loading-message="Submitting completion request…">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="button button-primary" type="submit">Complete Work</button>
+                    <p class="transition-status" data-transition-status role="status" aria-live="polite"></p>
+                  </form>
+                {% elif job.work_status == 'completion_pending_verification' %}
+                  <p class="arrival-confirmed" role="status">
+                    Completion submitted and awaiting employer verification.
+                  </p>
+                {% elif job.work_status == 'completed' %}
+                  <p class="arrival-confirmed" role="status">
+                    Work completion verified{% if job.work_verified_at_label %} on {{ job.work_verified_at_label }}{% endif %}.
+                  </p>
+                {% endif %}
+              {% endif %}
+            </section>
+          {% endif %}
+        </aside>
+      </div>
+    </div>
+  </section>
+{% endblock %}

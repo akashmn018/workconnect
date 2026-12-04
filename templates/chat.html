@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block title %}Chat with {{ chat.chat_partner }} | WorkConnect{% endblock %}
+{% block description %}Private chat for hired job {{ chat.title }} on WorkConnect.{% endblock %}
+
+{% block content %}
+  <section class="page-intro dashboard-intro">
+    <div class="container">
+      <a class="back-link" href="{{ back_url }}"><span aria-hidden="true">←</span> Back</a>
+      <p class="eyebrow">Hired job conversation</p>
+      <h1>{{ chat.title }}</h1>
+      <p>Chat with {{ chat.chat_partner }}</p>
+    </div>
+  </section>
+
+  <section class="section dashboard-section" aria-labelledby="chat-heading">
+    <div class="container chat-container">
+      <article
+        class="chat-panel"
+        data-chat-room
+        data-messages-url="{{ url_for('chat_messages', job_id=job_id, application_id=application_id) }}"
+        data-current-user-id="{{ session['user_id'] }}"
+        data-chat-partner="{{ chat.chat_partner }}">
+        <div class="chat-panel-heading">
+          <div>
+            <p class="eyebrow">Conversation with</p>
+            <h2 id="chat-heading">{{ chat.chat_partner }}</h2>
+          </div>
+          <p>Messages refresh automatically.</p>
+        </div>
+
+        <div class="chat-messages" data-chat-messages role="log" aria-live="polite" aria-relevant="additions text">
+          <p class="chat-empty" data-chat-empty>No messages yet. Start the conversation.</p>
+        </div>
+
+        <form class="chat-compose" data-chat-form>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label for="chat-message">Your message</label>
+          <textarea id="chat-message" name="body" rows="3" maxlength="4000" required></textarea>
+          <div class="chat-compose-footer">
+            <p data-chat-feedback role="status" aria-live="polite"></p>
+            <button class="button button-primary" type="submit">Send message</button>
+          </div>
+        </form>
+      </article>
+    </div>
+  </section>
+{% endblock %}
