@@ -134,11 +134,11 @@ server is intended for local development, not public production hosting.
 
 ## Vercel deployment
 
-`pyproject.toml` points Vercel to the existing Flask instance at
-`backend.app:app`. Set the Vercel project root to the repository root, and add
-the required `FLASK_SECRET_KEY` and `MYSQL_*` settings in Vercel's environment
-variables. `FLASK_SECRET_KEY` must be at least 32 characters; the application
-intentionally refuses to create the Flask app without it.
+`api/index.py` exposes the existing Flask instance as a Vercel Python function.
+Set the Vercel project root to the repository root, and add the required
+`FLASK_SECRET_KEY` and `MYSQL_*` settings in Vercel's environment variables.
+`FLASK_SECRET_KEY` must be at least 32 characters; the application intentionally
+refuses to create the Flask app without it.
 
 Use a remotely reachable MySQL service, not a local `127.0.0.1` database.
 Worker photos and identity documents currently use local filesystem storage;
