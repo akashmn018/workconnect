@@ -134,13 +134,32 @@ server is intended for local development, not public production hosting.
 
 ## Vercel deployment
 
-`api/index.py` exposes the existing Flask instance as a Vercel Python function.
-Set the Vercel project root to the repository root, and add the required
-`FLASK_SECRET_KEY` and `MYSQL_*` settings in Vercel's environment variables.
-`FLASK_SECRET_KEY` must be at least 32 characters; the application intentionally
-refuses to create the Flask app without it.
+The root `pyproject.toml` points Vercel to the existing Flask instance exposed
+by `api/index.py`. Vercel routes requests to that Flask app, including the
+homepage and its existing application routes. Its configured build step copies
+`static/` into `public/static/` so Vercel can serve CSS, JavaScript, and other
+static assets directly while preserving the existing `/static/...` URLs.
+The `.python-version` file pins the Vercel runtime to Python 3.12.
 
-Use a remotely reachable MySQL service, not a local `127.0.0.1` database.
+Set the Vercel project root to the repository root. Add these environment
+variables in Vercel for each deployment environment:
+
+- `FLASK_SECRET_KEY` (at least 32 characters)
+- `MYSQL_HOST` (a remotely reachable database host)
+- `MYSQL_PORT`
+- `MYSQL_DATABASE`
+- `MYSQL_USER`
+- `MYSQL_PASSWORD`
+
+The app intentionally refuses to start without a valid `FLASK_SECRET_KEY` and
+MySQL username/password. The database host must not be `localhost` or
+`127.0.0.1`. Set `SESSION_COOKIE_SECURE=true` for Vercel's HTTPS deployment.
+Configure Google Maps, Twilio Verify, or Razorpay variables only if enabling
+those optional integrations.
+
+If a custom Vercel Build Command is configured in Project Settings, set it to
+`python build_vercel.py` so the static asset copy runs during deployment.
+
 Worker photos and identity documents currently use local filesystem storage;
 configure persistent external storage before relying on uploads in a serverless
 deployment.
