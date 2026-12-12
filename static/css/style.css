@@ -1561,7 +1561,7 @@ textarea:focus {
 }
 
 .worker-work-notification {
-  color: var(--color-green-900);
+  color: var(--color-text-primary);
   background: var(--color-green-50);
   border: 1px solid #c5ddd0;
   font-weight: 500;
@@ -1585,7 +1585,7 @@ textarea:focus {
 
 .arrival-code-value {
   margin: 0 0 12px;
-  color: var(--color-green-900);
+  color: var(--color-text-heading);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 1.7rem;
   font-weight: 800;
@@ -2509,7 +2509,7 @@ textarea:focus {
 .hired-job-employer,
 .earnings-payment-heading p {
   margin: 0;
-  color: var(--color-green-800);
+  color: var(--color-accent);
   font-weight: 600;
 }
 
@@ -2635,7 +2635,7 @@ textarea:focus {
 .earnings-summary-card strong {
   display: block;
   margin: 8px 0 6px;
-  color: var(--color-green-900);
+  color: var(--color-text-primary);
   font-family: var(--font-display);
   font-size: clamp(1.55rem, 2.5vw, 2rem);
   font-weight: 800;
@@ -3612,51 +3612,62 @@ textarea:focus {
 :root {
   color-scheme: dark;
 
-  --color-green-950: #050d1b;
-  --color-green-900: #07162b;
-  --color-green-800: #0c2444;
-  --color-green-700: #123d72;
-  --color-green-600: #1767c5;
-  --color-green-100: rgba(57, 145, 255, 0.16);
-  --color-green-50: rgba(57, 145, 255, 0.08);
+  --color-background: #071a35;
+  --color-surface: #102a4c;
+  --color-surface-deep: #0b2140;
+  --color-text-primary: #e5e7eb;
+  --color-text-heading: #ffffff;
+  --color-text-secondary: #cbd5e1;
+  --color-text-muted: #aabcd0;
+  --color-accent: #38bdf8;
+  --color-border: rgba(255, 255, 255, 0.15);
+
+  --color-green-950: var(--color-background);
+  --color-green-900: var(--color-surface-deep);
+  --color-green-800: var(--color-surface);
+  --color-green-700: #164a75;
+  --color-green-600: #1c64a0;
+  --color-green-100: rgba(56, 189, 248, 0.16);
+  --color-green-50: rgba(56, 189, 248, 0.08);
   --color-green: var(--color-green-800);
   --color-green-dark: var(--color-green-900);
-  --color-lime: #70c4ff;
-  --color-lime-soft: #b7e5ff;
+  --color-lime: var(--color-accent);
+  --color-lime-soft: #7dd3fc;
 
-  --color-ink: #f3f7ff;
-  --color-ink-secondary: #c1cde0;
-  --color-muted: #9aacc5;
-  --color-subtle: #7e93b1;
-  --color-paper: #071323;
-  --color-paper-warm: #0a1a30;
-  --color-white: #0e2038;
-  --color-line: rgba(142, 183, 238, 0.14);
-  --color-line-strong: rgba(142, 183, 238, 0.27);
+  --color-ink: var(--color-text-primary);
+  --color-ink-secondary: var(--color-text-secondary);
+  --color-muted: var(--color-text-muted);
+  --color-subtle: var(--color-text-muted);
+  --color-paper: var(--color-background);
+  --color-paper-warm: var(--color-surface-deep);
+  /* Kept as a legacy surface token for existing card/background rules. */
+  --color-white: var(--color-surface);
+  --color-line: var(--color-border);
+  --color-line-strong: rgba(255, 255, 255, 0.25);
 
-  --color-success-bg: rgba(30, 176, 130, 0.13);
-  --color-success-border: rgba(77, 211, 166, 0.36);
-  --color-success-text: #8ce8c8;
-  --color-info-bg: rgba(42, 133, 239, 0.14);
-  --color-info-border: rgba(95, 169, 255, 0.35);
-  --color-info-text: #a9d2ff;
-  --color-warning-bg: rgba(221, 161, 52, 0.13);
-  --color-warning-border: rgba(236, 190, 96, 0.35);
-  --color-warning-text: #f2d18a;
-  --color-danger-bg: rgba(215, 72, 82, 0.13);
-  --color-danger-border: rgba(255, 120, 128, 0.33);
-  --color-danger-text: #ffafb4;
-  --color-danger-solid: #ca4655;
+  --color-success-bg: rgba(16, 185, 129, 0.14);
+  --color-success-border: rgba(52, 211, 153, 0.35);
+  --color-success-text: #86efc2;
+  --color-info-bg: rgba(56, 189, 248, 0.14);
+  --color-info-border: rgba(56, 189, 248, 0.35);
+  --color-info-text: #bae6fd;
+  --color-warning-bg: rgba(234, 179, 8, 0.14);
+  --color-warning-border: rgba(250, 204, 21, 0.35);
+  --color-warning-text: #fde68a;
+  --color-danger-bg: rgba(244, 63, 94, 0.14);
+  --color-danger-border: rgba(251, 113, 133, 0.35);
+  --color-danger-text: #fda4af;
+  --color-danger-solid: #be123c;
 
-  --gradient-forest: linear-gradient(125deg, #07152a 0%, #0b2d5a 52%, #1459a6 100%);
-  --gradient-forest-soft: linear-gradient(145deg, #08172b 0%, #0a1b31 58%, #0c2340 100%);
-  --gradient-surface-warm: linear-gradient(145deg, #10243d 0%, #0c1d34 100%);
+  --gradient-forest: linear-gradient(125deg, #071a35 0%, #0b2d52 52%, #15517f 100%);
+  --gradient-forest-soft: linear-gradient(145deg, #071a35 0%, #0b2140 58%, #102a4c 100%);
+  --gradient-surface-warm: linear-gradient(145deg, #102a4c 0%, #0b2140 100%);
 
   --shadow-xs: 0 2px 8px rgba(0, 0, 0, 0.2);
   --shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.24), 0 0 0 1px rgba(94, 157, 241, 0.035);
   --shadow-md: 0 18px 42px rgba(0, 0, 0, 0.3), 0 0 28px rgba(27, 105, 207, 0.07);
   --shadow-lg: 0 28px 70px rgba(0, 0, 0, 0.42), 0 0 36px rgba(27, 105, 207, 0.1);
-  --ring-focus: 0 0 0 4px rgba(59, 145, 255, 0.2);
+  --ring-focus: 0 0 0 4px rgba(56, 189, 248, 0.25);
 }
 
 html {
@@ -3674,9 +3685,12 @@ body {
 h1,
 h2,
 h3,
-h4,
+h4 {
+  color: var(--color-text-heading);
+}
+
 label {
-  color: var(--color-ink);
+  color: var(--color-text-secondary);
 }
 
 a {
@@ -3688,7 +3702,7 @@ a:hover {
 }
 
 :focus-visible {
-  outline-color: #75c4ff;
+  outline-color: var(--color-accent);
 }
 
 ::selection {
@@ -3703,16 +3717,16 @@ a:hover {
 }
 
 .brand {
-  color: #f5f8ff;
+  color: var(--color-text-heading);
 }
 
 .brand-mark {
-  background: linear-gradient(145deg, #1689ff, #1454ba);
+  background: linear-gradient(145deg, #1765b4, #10498b);
   box-shadow: 0 5px 18px rgba(20, 109, 228, 0.35);
 }
 
 .site-nav a {
-  color: #c2cee0;
+  color: var(--color-text-secondary);
 }
 
 .site-nav a:hover,
@@ -3731,14 +3745,14 @@ a:hover {
 
 .site-nav a.nav-register,
 .button-primary {
-  background: linear-gradient(120deg, #1879eb, #1555c2);
+  background: linear-gradient(120deg, #155cb0, #10478f);
   box-shadow: 0 8px 22px rgba(18, 94, 203, 0.28);
 }
 
 .site-nav a.nav-register:hover,
 .button-primary:hover:not(:disabled) {
   color: #fff;
-  background: linear-gradient(120deg, #2992ff, #1a67de);
+  background: linear-gradient(120deg, #1a66c0, #1552a3);
   box-shadow: 0 10px 28px rgba(24, 117, 239, 0.38), 0 0 22px rgba(36, 132, 255, 0.2);
 }
 
@@ -3760,17 +3774,17 @@ a:hover {
 .profile-photo-preview,
 .earnings-summary-card:first-child,
 .chat-message-own {
-  color: #f5f8ff;
+  color: var(--color-text-heading);
 }
 
 .hero {
-  color: #f5f8ff;
+  color: var(--color-text-primary);
 }
 
 .hero h1,
 .employer-card h2,
 .chat-panel-heading h2 {
-  color: #f5f8ff;
+  color: var(--color-text-heading);
 }
 
 .site-nav a::after {
@@ -3821,7 +3835,7 @@ a:hover {
 .application-view-link,
 .filter-reset,
 .auth-switch a {
-  color: #78c4ff;
+  color: var(--color-accent);
 }
 
 .text-link:hover,
@@ -3830,22 +3844,22 @@ a:hover {
 .application-view-link:hover,
 .filter-reset:hover,
 .auth-switch a:hover {
-  color: #b6e2ff;
+  color: #7dd3fc;
 }
 
 .page-intro {
   background:
     radial-gradient(ellipse at 80% 10%, rgba(33, 115, 214, 0.18), transparent 34rem),
-    linear-gradient(135deg, #0b1d35 0%, #08172b 75%);
+    linear-gradient(135deg, var(--color-surface-deep) 0%, var(--color-background) 75%);
   border-bottom-color: var(--color-line);
 }
 
 .page-intro h1 {
-  color: #f4f8ff;
+  color: var(--color-text-heading);
 }
 
 .page-intro p {
-  color: #afbed3;
+  color: var(--color-text-secondary);
 }
 
 .eyebrow {
@@ -3883,7 +3897,7 @@ a:hover {
 .chat-panel,
 .chat-list,
 .listing-card {
-  background: linear-gradient(145deg, rgba(17, 38, 65, 0.94), rgba(11, 27, 48, 0.96));
+  background: linear-gradient(145deg, #102a4c, #0b2140);
   border-color: var(--color-line);
   box-shadow: var(--shadow-sm);
 }
@@ -3925,7 +3939,7 @@ a:hover {
 .job-detail-card h2,
 .profile-surface h2,
 .profile-surface h3 {
-  color: #f0f6ff;
+  color: var(--color-text-heading);
 }
 
 .stat-item,
@@ -3946,14 +3960,14 @@ a:hover {
 .arrival-status-line,
 .work-status-line,
 .chat-compose-footer {
-  background-color: rgba(7, 21, 39, 0.72);
+  background-color: rgba(16, 42, 76, 0.82);
   border-color: var(--color-line);
 }
 
 .worker-card,
 .worker-profile-hero,
 .earnings-summary-card:first-child {
-  background: linear-gradient(135deg, #0e2b50 0%, #10213a 76%);
+  background: linear-gradient(135deg, #102a4c 0%, #0b2140 76%);
   border-color: rgba(83, 159, 255, 0.2);
 }
 
@@ -3972,7 +3986,7 @@ a:hover {
 
 .hero-visual-card .visual-card-icon,
 .visual-card-dot {
-  background: #248cff;
+  background: #1667a5;
   box-shadow: 0 0 0 5px rgba(50, 142, 255, 0.14);
 }
 
@@ -3990,11 +4004,11 @@ a:hover {
 
 .hero .button-primary {
   color: #fff;
-  background: linear-gradient(120deg, #168bff, #1956c6);
+  background: linear-gradient(120deg, #155cb0, #10478f);
 }
 
 .hero .button-primary:hover {
-  background: linear-gradient(120deg, #38a0ff, #206be0);
+  background: linear-gradient(120deg, #1a66c0, #1552a3);
 }
 
 .hero .button-secondary {
@@ -4010,12 +4024,12 @@ a:hover {
 
 .homepage-stats,
 .audience-section {
-  background: #09172a;
+  background: var(--color-background);
   border-color: var(--color-line);
 }
 
 .homepage .stat-item {
-  background: rgba(15, 35, 61, 0.82);
+  background: rgba(16, 42, 76, 0.82);
 }
 
 .homepage .stat-value,
@@ -4049,7 +4063,7 @@ a:hover {
 }
 
 .jobs-page .filter-form {
-  background: rgba(13, 31, 54, 0.86);
+  background: rgba(16, 42, 76, 0.94);
   border-color: rgba(115, 177, 247, 0.2);
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.25), 0 0 28px rgba(34, 117, 214, 0.1);
   backdrop-filter: blur(16px);
@@ -4057,7 +4071,7 @@ a:hover {
 
 .jobs-page .listing-card {
   background:
-    linear-gradient(145deg, rgba(17, 38, 65, 0.96), rgba(11, 27, 48, 0.97));
+    linear-gradient(145deg, #102a4c, #0b2140);
 }
 
 .worker-dashboard-page .dashboard-intro {
@@ -4158,7 +4172,7 @@ a:hover {
   align-items: center;
   background:
     radial-gradient(ellipse at 16% 50%, rgba(26, 99, 185, 0.14), transparent 34rem),
-    linear-gradient(135deg, #071323, #091a30);
+    linear-gradient(135deg, var(--color-background), var(--color-surface-deep));
 }
 
 .auth-page .auth-container {
@@ -4224,8 +4238,8 @@ a:hover {
 
 .auth-card,
 .employer-form-card {
-  background: rgba(13, 30, 52, 0.94);
-  border-color: rgba(130, 181, 244, 0.2);
+  background: linear-gradient(145deg, #102a4c, #0b2140);
+  border-color: var(--color-border);
   box-shadow: 0 22px 58px rgba(0, 0, 0, 0.33), 0 0 30px rgba(28, 107, 207, 0.08);
 }
 
@@ -4238,7 +4252,7 @@ input[type="date"],
 input[type="tel"],
 select,
 textarea {
-  color: #f0f6ff;
+  color: var(--color-text-primary);
   background-color: rgba(5, 19, 36, 0.84);
   border-color: rgba(136, 174, 221, 0.24);
   color-scheme: dark;
@@ -4246,12 +4260,12 @@ textarea {
 
 input::placeholder,
 textarea::placeholder {
-  color: #7f93b1;
+  color: var(--color-text-muted);
   opacity: 1;
 }
 
 input[type="file"] {
-  color: #c0cde0;
+  color: var(--color-text-secondary);
   background: rgba(5, 19, 36, 0.64);
   border-color: rgba(136, 174, 221, 0.32);
 }
@@ -4275,7 +4289,7 @@ textarea:focus {
 }
 
 select option {
-  color: #f0f6ff;
+  color: var(--color-text-primary);
   background: #0b1a2e;
 }
 
@@ -4731,4 +4745,80 @@ main {
   .notification-history-state {
     grid-column: 2;
   }
+}
+
+/* Contrast refinements for legacy component colors on dark surfaces. */
+.listing-employer,
+.detail-employer,
+.application-employer,
+.applicant-identity h3 a,
+.applicant-identity p a,
+.listing-category-icon,
+.profile-detail-icon {
+  color: var(--color-accent);
+}
+
+.applicant-count strong,
+.profile-completion-value,
+.profile-stat strong {
+  color: var(--color-text-primary);
+}
+
+.applicant-count,
+.profile-edit-summary-action {
+  border-color: var(--color-border);
+}
+
+.profile-edit-summary-action {
+  color: var(--color-accent);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.star-rating-options label {
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  border-color: var(--color-border);
+}
+
+.star-rating-options label:hover {
+  border-color: var(--color-accent);
+}
+
+.star-rating-options input:checked + label {
+  color: #071a35;
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.star-rating-options input:focus-visible + label {
+  outline-color: var(--color-accent);
+}
+
+button:disabled,
+.button:disabled {
+  opacity: 1;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  border-color: var(--color-border);
+}
+
+.button-primary:disabled {
+  color: var(--color-text-primary);
+  background: linear-gradient(120deg, #164a75, #0b2140);
+  box-shadow: none;
+}
+
+.button-danger:disabled {
+  color: var(--color-danger-text);
+  background: rgba(244, 63, 94, 0.14);
+  border-color: var(--color-danger-border);
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 1;
+  color: var(--color-text-muted);
+  background-color: #0b2140;
+  border-color: var(--color-border);
 }

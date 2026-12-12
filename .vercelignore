@@ -1,0 +1,17 @@
+.env*
+.envrc
+secrets/
+credentials/
+*.pem
+*.key
+*.p12
+*.pfx
+backend/uploads/
+backend/seed.sql
+tests/
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

@@ -46,7 +46,7 @@ package manager or build step is not required.
 
 ## Prerequisites
 
-- Python 3.10 or newer
+- Python 3.12 or newer
 - MySQL 8.0 or newer
 - Git
 
@@ -136,15 +136,21 @@ server is intended for local development, not public production hosting.
 
 ## Vercel deployment
 
-The root `pyproject.toml` points Vercel to the existing Flask instance exposed
-by `api/index.py`. Vercel routes requests to that Flask app, including the
-homepage and its existing application routes. Its configured build step copies
-`static/` into `public/static/` so Vercel can serve CSS, JavaScript, and other
-static assets directly while preserving the existing `/static/...` URLs.
-The `.python-version` file pins the Vercel runtime to Python 3.12.
+This is a Flask/Jinja server-rendered app, not a separate frontend or SPA.
+Vercel's Flask framework preset supports the WSGI app; the root `pyproject.toml`
+points it to `api/index.py`. The preset routes page and API requests to Flask,
+so no catch-all rewrite or separate frontend deployment is needed. Templates
+generate same-origin URLs, so there is no production API base URL to configure.
+The configured build step copies `static/` into `public/static/` for Vercel's
+static asset serving while preserving the existing `/static/...` URLs. The
+`.python-version` file pins the runtime to Python 3.12, matching the package's
+`requires-python` setting.
 
-Set the Vercel project root to the repository root. Add these environment
-variables in Vercel for each deployment environment:
+Set the Vercel project root to the repository root and use its Flask framework
+preset. The supported build script in `pyproject.toml` runs
+`python build_vercel.py`; do not override it with a different Build Command.
+Add these environment variables in Vercel's Production and Preview
+environments as appropriate:
 
 - `FLASK_SECRET_KEY` (at least 32 characters)
 - `MYSQL_HOST` (a remotely reachable database host)
@@ -153,26 +159,35 @@ variables in Vercel for each deployment environment:
 - `MYSQL_USER`
 - `MYSQL_PASSWORD`
 
-For browser push, also add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and
-`VAPID_SUBJECT` to each Vercel deployment environment. Generate a stable key
-pair with `python -m backend.generate_vapid_keys`; store the private key only
-as a deployment secret. Apply migration 017 before enabling subscriptions.
+- Set `SESSION_COOKIE_SECURE=true` for Vercel's HTTPS deployment.
+- For browser push, add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and
+  `VAPID_SUBJECT`. Generate a stable pair with
+  `python -m backend.generate_vapid_keys`; store the private key only as a
+  Vercel secret. Apply migration 017 to the production database before
+  enabling subscriptions.
+- Add `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and
+  `TWILIO_VERIFY_SERVICE_SID` to enable phone verification.
+- Add `GOOGLE_MAPS_API_KEY` and the `RAZORPAY_*` variables only when enabling
+  those integrations.
 
-The app intentionally refuses to start without a valid `FLASK_SECRET_KEY` and
-MySQL username/password. The database host must not be `localhost` or
-`127.0.0.1`. Set `SESSION_COOKIE_SECURE=true` for Vercel's HTTPS deployment.
-Configure Google Maps, Twilio Verify, Razorpay, and Web Push variables only
-when enabling those optional integrations. Push also requires
-`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT`; see
-[DATABASE_SETUP.md](./DATABASE_SETUP.md) for key generation, migration, and
-iOS Home Screen installation instructions.
+The app refuses to start without a valid `FLASK_SECRET_KEY` and MySQL
+username/password. Configure a remotely reachable MySQL database; `localhost`
+and `127.0.0.1` refer to the Vercel function itself. Apply outstanding
+migrations to the existing production database in sequence; do not reload the
+full schema over existing records. See [DATABASE_SETUP.md](./DATABASE_SETUP.md)
+for migration and integration details.
 
-If a custom Vercel Build Command is configured in Project Settings, set it to
-`python build_vercel.py` so the static asset copy runs during deployment.
+Vercel serves the app over HTTPS, which satisfies the secure-context requirement
+for service workers and Web Push. On mobile, Android browser support depends on
+the browser, and iOS Web Push requires a compatible iOS version and an installed
+Home Screen web app.
 
-Worker photos and identity documents currently use local filesystem storage;
-configure persistent external storage before relying on uploads in a serverless
-deployment.
+Worker profile photos are stored in MySQL when running on Vercel. Identity
+verification documents still use the local filesystem; Vercel Functions do not
+provide durable writable storage, so identity-document uploads will not work
+reliably there. Configure private, durable object storage for those documents,
+or host the app in an environment with persistent storage, before enabling
+identity verification in production.
 
 ## Run tests
 
@@ -205,5 +220,7 @@ secret manager. Do not commit credentials.
 
 Worker photos and identity documents are runtime uploads and must stay out of
 version control. `.gitignore` excludes upload folders, environment files,
-virtual environments, and Python/test caches. The local `backend/seed.sql` is
-also excluded until its contact-like values have been reviewed and sanitized.
+virtual environments, and Python/test caches. `.vercelignore` also excludes
+local secrets, uploads, seed data, tests, and caches from direct Vercel CLI
+deployments. The local `backend/seed.sql` is excluded until its contact-like
+values have been reviewed and sanitized.
