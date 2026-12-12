@@ -280,6 +280,31 @@ class NotificationRouteTests(unittest.TestCase):
         self.assertEqual(open_connection.statements[1][1], (61, 12))
         self.assertEqual(open_connection.commits, 1)
 
+    def test_notification_history_database_error_logs_only_safe_mysql_metadata(self):
+        self._set_session()
+        connection = NotificationConnection(
+            errors=[
+                mysql.connector.ProgrammingError(
+                    "private database detail",
+                    errno=1142,
+                    sqlstate="42000",
+                )
+            ]
+        )
+        with patch.object(workconnect, "get_db_connection", return_value=connection):
+            with self.assertLogs(workconnect.app.logger, level="ERROR") as captured:
+                response = self.client.get("/notifications")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn(
+            "WorkConnect is temporarily unavailable",
+            response.get_data(as_text=True),
+        )
+        self.assertIn("mysql_errno=1142", captured.output[0])
+        self.assertIn("sqlstate=42000", captured.output[0])
+        self.assertNotIn("private database detail", captured.output[0])
+        self.assertNotIn("1142", response.get_data(as_text=True))
+
     def test_notification_open_cannot_access_another_users_notification(self):
         self._set_session(role="worker", user_id=13)
         connection = NotificationConnection(results=[None])

@@ -2586,8 +2586,13 @@ def notification_history():
             (session["user_id"],),
         )
         unread_count = int(cursor.fetchone()["unread_count"])
-    except mysql.connector.Error:
-        current_app.logger.error("WorkConnect could not load notification history.")
+    except mysql.connector.Error as error:
+        current_app.logger.error(
+            "WorkConnect could not load notification history "
+            "(mysql_errno=%s, sqlstate=%s).",
+            getattr(error, "errno", None),
+            getattr(error, "sqlstate", None),
+        )
         raise DatabaseConnectionError(
             "Unable to load notification history."
         ) from None
