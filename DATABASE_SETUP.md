@@ -67,8 +67,11 @@ source backend/migrations/004_employer_phone_verification.sql
 
 Configure Twilio Verify for SMS phone verification using environment variables
 `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_VERIFY_SERVICE_SID`.
-Keep these values in your deployment secret store or local environment; do not
-commit them to `.env` or source control. New databases created from
+Create a Twilio Verify Service with SMS enabled, and set all three values in
+the server environment (or local `.env`); the example file intentionally leaves
+them blank. Restart the app after configuring them. Keep these values in your deployment
+secret store or local `.env`; do not commit `.env` or credentials to source
+control. New databases created from
 `backend/schema.sql` already include the employer phone columns, but still need
 these Twilio environment variables before phone verification can be used.
 
@@ -235,6 +238,36 @@ Existing worker records default to no experience value and private public-profil
 email visibility. Workers can add their years of experience and opt in to show
 their account email on their signed-in public profile. Applicant contact
 details continue to follow the existing application workflow.
+
+After migration 015, add database-backed persistent storage for worker profile
+photos (used automatically when local filesystem uploads are unavailable, such
+as serverless deployments) with:
+
+```text
+source backend/migrations/016_worker_profile_photos_storage.sql
+```
+
+For per-user application notifications and browser push subscriptions, apply
+migration 017 after migration 016:
+
+```text
+source backend/migrations/017_web_push_notifications.sql
+```
+
+New databases created from `backend/schema.sql` already include these tables.
+Install dependencies from `requirements.txt`, then generate one stable VAPID
+key pair with `python -m backend.generate_vapid_keys`. Set the printed
+`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` in the local
+`.env` or deployment secret store. Replace the subject placeholder with a
+monitored `mailto:` address. Keep the private key secret and stable; rotating
+it invalidates existing browser subscriptions.
+
+Push subscription management requires an HTTPS origin (localhost is allowed
+for development). Set `SESSION_COOKIE_SECURE=true` in production. Android
+Chrome/Firefox and compatible browsers can subscribe from the dashboard. On
+iPhone or iPad, use iOS/iPadOS 16.4 or newer, open WorkConnect in Safari, add it
+to the Home Screen, and enable notifications from the installed app. In-app
+notification history remains available when push is unsupported or disabled.
 
 To populate fictional sample records for a local check, run this at the MySQL
 prompt after the schema:

@@ -13,6 +13,7 @@ Flask application, a MySQL database, and a responsive frontend served by Flask.
 - Separate, job-specific arrival verification using an expiring QR code or OTP.
 - Employer attendance history, worker-employer chat, and work completion
   verification.
+- Per-user application notification history and optional browser push alerts.
 - Payment tracking and optional Razorpay, Twilio Verify, and Google Maps
   integrations.
 
@@ -27,6 +28,7 @@ the assigned worker at a particular job.
 - MySQL with `mysql-connector-python`
 - Pillow for profile-image validation and processing
 - `qrcode` for job-arrival QR codes
+- `pywebpush` for VAPID-authenticated browser push notifications
 
 ## Project layout
 
@@ -151,11 +153,19 @@ variables in Vercel for each deployment environment:
 - `MYSQL_USER`
 - `MYSQL_PASSWORD`
 
+For browser push, also add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and
+`VAPID_SUBJECT` to each Vercel deployment environment. Generate a stable key
+pair with `python -m backend.generate_vapid_keys`; store the private key only
+as a deployment secret. Apply migration 017 before enabling subscriptions.
+
 The app intentionally refuses to start without a valid `FLASK_SECRET_KEY` and
 MySQL username/password. The database host must not be `localhost` or
 `127.0.0.1`. Set `SESSION_COOKIE_SECURE=true` for Vercel's HTTPS deployment.
-Configure Google Maps, Twilio Verify, or Razorpay variables only if enabling
-those optional integrations.
+Configure Google Maps, Twilio Verify, Razorpay, and Web Push variables only
+when enabling those optional integrations. Push also requires
+`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT`; see
+[DATABASE_SETUP.md](./DATABASE_SETUP.md) for key generation, migration, and
+iOS Home Screen installation instructions.
 
 If a custom Vercel Build Command is configured in Project Settings, set it to
 `python build_vercel.py` so the static asset copy runs during deployment.
@@ -182,6 +192,11 @@ Configure these only when enabling their corresponding features:
   `TWILIO_VERIFY_SERVICE_SID`
 - Razorpay: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and
   `RAZORPAY_WEBHOOK_SECRET`
+
+Employer phone verification requires all three Twilio Verify settings. When
+they are missing or invalid, WorkConnect keeps the number unverified and shows
+which settings must be configured; it never treats an unavailable provider as
+a successful verification.
 
 Use restricted keys and store production secrets in the hosting provider's
 secret manager. Do not commit credentials.

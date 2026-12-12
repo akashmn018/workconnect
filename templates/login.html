@@ -2,10 +2,16 @@
 
 {% block title %}Log in | WorkConnect{% endblock %}
 {% block description %}Log in to your WorkConnect account.{% endblock %}
+{% block body_class %}auth-page login-page{% endblock %}
 
 {% block content %}
   <section class="section auth-section">
     <div class="container auth-container">
+      <aside class="auth-visual auth-visual-login" aria-label="WorkConnect local employment">
+        <p class="eyebrow">Good work starts here</p>
+        <h2>Find the work that moves you forward.</h2>
+        <p>Skilled people and trusted local employers, connected in one place.</p>
+      </aside>
       <div class="auth-card">
         <div class="auth-heading">
           <p class="eyebrow">Welcome back</p>
@@ -17,8 +23,11 @@
           <div class="auth-error" id="form-error" role="alert">{{ error }}</div>
         {% endif %}
 
-        <form class="auth-form" action="/login" method="post" {% if error %}aria-describedby="form-error"{% endif %}>
+        <form class="auth-form" action="{{ url_for('login') }}" method="post" {% if error %}aria-describedby="form-error"{% endif %}>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          {% if next_url %}
+            <input type="hidden" name="next" value="{{ next_url }}">
+          {% endif %}
           <div class="auth-field">
             <label for="login-email">Email address</label>
             <input
@@ -43,7 +52,7 @@
           <button class="button button-primary auth-submit" type="submit">Log in</button>
         </form>
 
-        <p class="auth-switch">New to WorkConnect? <a href="/register">Create an account</a></p>
+        <p class="auth-switch">New to WorkConnect? <a href="{{ url_for('register') }}">Create an account</a></p>
       </div>
     </div>
   </section>

@@ -2,10 +2,16 @@
 
 {% block title %}Create an account | WorkConnect{% endblock %}
 {% block description %}Create a WorkConnect account as a worker or employer.{% endblock %}
+{% block body_class %}auth-page register-page{% endblock %}
 
 {% block content %}
   <section class="section auth-section">
     <div class="container auth-container">
+      <aside class="auth-visual auth-visual-register" aria-label="WorkConnect employment opportunities">
+        <p class="eyebrow">Your next opportunity</p>
+        <h2>Make local work work for you.</h2>
+        <p>Build your profile, meet great people, and take the next step in your working life.</p>
+      </aside>
       <div class="auth-card">
         <div class="auth-heading">
           <p class="eyebrow">Get started with WorkConnect</p>
@@ -17,7 +23,7 @@
           <div class="auth-error" id="form-error" role="alert">{{ error }}</div>
         {% endif %}
 
-        <form class="auth-form" action="/register" method="post" enctype="multipart/form-data" {% if error %}aria-describedby="form-error"{% endif %}>
+        <form class="auth-form" action="{{ url_for('register') }}" method="post" enctype="multipart/form-data" {% if error %}aria-describedby="form-error"{% endif %}>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <div class="auth-field">
             <label for="register-name">Full name</label>
@@ -48,16 +54,19 @@
               name="password"
               type="password"
               autocomplete="new-password"
+              aria-describedby="password-help"
               required>
+            <small class="field-help" id="password-help">Use 8 to 128 characters.</small>
           </div>
 
           <div class="auth-field">
             <label for="account-type">I’m joining as a</label>
-            <select id="account-type" name="account_type" required>
+            <select id="account-type" name="account_type" aria-describedby="account-type-help" required>
               <option value="" disabled {% if not account_type|default('') %}selected{% endif %}>Choose account type</option>
               <option value="worker" {% if account_type|default('') == 'worker' %}selected{% endif %}>Worker</option>
               <option value="employer" {% if account_type|default('') == 'employer' %}selected{% endif %}>Employer</option>
             </select>
+            <small class="field-help" id="account-type-help">Workers find and apply for jobs. Employers post jobs and review applicants.</small>
           </div>
 
           <div
@@ -85,7 +94,7 @@
           <button class="button button-primary auth-submit" type="submit">Create account</button>
         </form>
 
-        <p class="auth-switch">Already have an account? <a href="/login">Log in</a></p>
+        <p class="auth-switch">Already have an account? <a href="{{ url_for('login') }}">Log in</a></p>
       </div>
     </div>
   </section>

@@ -3,6 +3,7 @@ from pathlib import Path
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 import base64
+import binascii
 import hashlib
 import hmac
 import io
@@ -17,12 +18,13 @@ from functools import wraps
 from pathlib import Path
 from typing import Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 import click
 import mysql.connector
 import qrcode
+from cryptography.hazmat.primitives import serialization
 from flask import (
     Flask,
     abort,
@@ -38,6 +40,8 @@ from flask import (
     url_for,
 )
 from PIL import Image, ImageOps, UnidentifiedImageError
+from py_vapid import Vapid, VapidException
+from pywebpush import WebPushException, webpush
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 from dotenv import load_dotenv
@@ -84,6 +88,11 @@ PROFILE_PHOTO_FORMATS = {
     ".png": "PNG",
     ".webp": "WEBP",
 }
+PROFILE_PHOTO_MIMETYPES = {
+    ".jpg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
 VERIFICATION_DOCUMENT_UPLOAD_DIR = (
     Path(__file__).resolve().parent / "uploads" / "identity_verifications"
 )
@@ -91,6 +100,17 @@ VERIFICATION_DOCUMENT_STORAGE_KEY = "identity_verifications"
 VERIFICATION_DOCUMENT_EXTENSIONS = {".pdf", *PROFILE_PHOTO_FORMATS}
 PHONE_E164_PATTERN = re.compile(r"\+[1-9]\d{7,14}")
 PHONE_VERIFICATION_CODE_PATTERN = re.compile(r"\d{4,10}")
+PHONE_VERIFICATION_CONFIGURATION_MESSAGE = (
+    "Phone verification is not configured correctly. Set valid Twilio Verify "
+    "values for TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and "
+    "TWILIO_VERIFY_SERVICE_SID in the server environment, then restart WorkConnect."
+)
+PUSH_ENDPOINT_HOSTS = (
+    "fcm.googleapis.com",
+    "push.services.mozilla.com",
+    "push.apple.com",
+    "notify.windows.com",
+)
 APPLICATION_STATUSES = ("pending", "shortlisted", "rejected", "hired")
 APPLICATION_STATUS_LABELS = {
     "pending": "Pending",
@@ -159,7 +179,9 @@ def csrf_token() -> str:
 
 def _valid_csrf_token() -> bool:
     expected = session.get("_csrf_token")
-    submitted = request.form.get("csrf_token", "")
+    submitted = request.form.get("csrf_token") or request.headers.get(
+        "X-CSRF-Token", ""
+    )
     return (
         isinstance(expected, str)
         and bool(submitted)
@@ -194,6 +216,10 @@ class RazorpayServiceError(RuntimeError):
     """Raised when Razorpay cannot verify or create a payment."""
 
 
+class WebPushConfigurationError(RuntimeError):
+    """Raised when Web Push VAPID settings are incomplete or invalid."""
+
+
 def _razorpay_settings():
     key_id = os.environ.get("RAZORPAY_KEY_ID", "").strip()
     key_secret = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
@@ -202,6 +228,218 @@ def _razorpay_settings():
             "Configure a Razorpay test key ID and secret."
         )
     return key_id, key_secret
+
+
+def _web_push_settings():
+    public_key = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
+    private_key = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+    subject = os.environ.get("VAPID_SUBJECT", "").strip()
+    values = (public_key, private_key, subject)
+    if not any(values):
+        return None
+    if not all(values):
+        raise WebPushConfigurationError(
+            "Set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT."
+        )
+    if not re.fullmatch(r"mailto:[^\s@]+@[^\s@]+\.[^\s@]+", subject):
+        raise WebPushConfigurationError(
+            "VAPID_SUBJECT must be a mailto: address monitored by your team."
+        )
+    try:
+        vapid = Vapid.from_string(private_key)
+        derived_public_key = base64.urlsafe_b64encode(
+            vapid.public_key.public_bytes(
+                serialization.Encoding.X962,
+                serialization.PublicFormat.UncompressedPoint,
+            )
+        ).rstrip(b"=").decode("ascii")
+    except (VapidException, ValueError, TypeError, binascii.Error):
+        raise WebPushConfigurationError(
+            "VAPID_PRIVATE_KEY is not a valid Web Push private key."
+        ) from None
+    if not hmac.compare_digest(public_key, derived_public_key):
+        raise WebPushConfigurationError(
+            "VAPID_PUBLIC_KEY does not match VAPID_PRIVATE_KEY."
+        )
+    return public_key, private_key, subject
+
+
+def _validated_push_subscription(data):
+    if not isinstance(data, dict):
+        return None
+    endpoint = data.get("endpoint")
+    keys = data.get("keys")
+    if (
+        not isinstance(endpoint, str)
+        or len(endpoint) > 2048
+        or not isinstance(keys, dict)
+    ):
+        return None
+    try:
+        parsed_endpoint = urlsplit(endpoint)
+        port = parsed_endpoint.port
+    except ValueError:
+        return None
+    hostname = (parsed_endpoint.hostname or "").lower()
+    if (
+        parsed_endpoint.scheme != "https"
+        or parsed_endpoint.username is not None
+        or parsed_endpoint.password is not None
+        or port not in {None, 443}
+        or not any(
+            hostname == allowed_host or hostname.endswith("." + allowed_host)
+            for allowed_host in PUSH_ENDPOINT_HOSTS
+        )
+    ):
+        return None
+
+    p256dh = keys.get("p256dh")
+    auth = keys.get("auth")
+    if (
+        not isinstance(p256dh, str)
+        or not isinstance(auth, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]+", p256dh)
+        or not re.fullmatch(r"[A-Za-z0-9_-]+", auth)
+    ):
+        return None
+    try:
+        public_key_bytes = base64.urlsafe_b64decode(
+            p256dh + "=" * (-len(p256dh) % 4)
+        )
+        auth_bytes = base64.urlsafe_b64decode(auth + "=" * (-len(auth) % 4))
+    except (ValueError, binascii.Error):
+        return None
+    if len(public_key_bytes) != 65 or public_key_bytes[0] != 4 or len(auth_bytes) != 16:
+        return None
+    return endpoint, p256dh, auth
+
+
+def _insert_application_notification(
+    cursor,
+    user_id: int,
+    application_id: int,
+    notification_type: str,
+    title: str,
+    body: str,
+) -> int:
+    cursor.execute(
+        """
+        INSERT INTO notifications (
+            user_id, application_id, notification_type, title, body
+        )
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (user_id, application_id, notification_type, title, body),
+    )
+    return cursor.lastrowid
+
+
+def _send_push_notification(
+    user_id: int,
+    notification_id: int,
+    title: str,
+    body: str,
+) -> None:
+    try:
+        settings = _web_push_settings()
+    except WebPushConfigurationError:
+        current_app.logger.error(
+            "Web Push was not delivered because VAPID settings are invalid."
+        )
+        return
+    if settings is None:
+        current_app.logger.warning(
+            "Web Push was not delivered because VAPID settings are missing."
+        )
+        return
+
+    _, private_key, subject = settings
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            """
+            SELECT subscription_id, endpoint, p256dh, auth
+            FROM push_subscriptions
+            WHERE user_id = %s
+            """,
+            (user_id,),
+        )
+        subscriptions = cursor.fetchall()
+    except mysql.connector.Error:
+        _rollback(connection)
+        current_app.logger.error("Web Push subscriptions could not be loaded.")
+        return
+    finally:
+        _close_cursor(cursor)
+
+    payload = json.dumps(
+        {
+            "title": title,
+            "body": body,
+            "url": url_for("open_notification", notification_id=notification_id),
+            "tag": f"workconnect-notification-{notification_id}",
+        }
+    )
+    expired_ids = []
+    for subscription in subscriptions:
+        try:
+            webpush(
+                subscription_info={
+                    "endpoint": subscription["endpoint"],
+                    "keys": {
+                        "p256dh": subscription["p256dh"],
+                        "auth": subscription["auth"],
+                    },
+                },
+                data=payload,
+                vapid_private_key=private_key,
+                vapid_claims={"sub": subject},
+                ttl=3600,
+                timeout=5,
+            )
+        except WebPushException as error:
+            status_code = getattr(
+                getattr(error, "response", None), "status_code", None
+            )
+            if status_code in {404, 410}:
+                expired_ids.append(subscription["subscription_id"])
+                current_app.logger.info(
+                    "Removed expired Web Push subscription %s for user %s.",
+                    subscription["subscription_id"],
+                    user_id,
+                )
+            else:
+                current_app.logger.warning(
+                    "Web Push delivery failed for subscription %s (HTTP %s).",
+                    subscription["subscription_id"],
+                    status_code or "unknown",
+                )
+        except OSError:
+            current_app.logger.warning(
+                "Web Push delivery failed for subscription %s due to a network error.",
+                subscription["subscription_id"],
+            )
+
+    if not expired_ids:
+        return
+
+    cursor = connection.cursor()
+    try:
+        for subscription_id in expired_ids:
+            cursor.execute(
+                """
+                DELETE FROM push_subscriptions
+                WHERE subscription_id = %s AND user_id = %s
+                """,
+                (subscription_id, user_id),
+            )
+        connection.commit()
+    except mysql.connector.Error:
+        _rollback(connection)
+        current_app.logger.error("Expired Web Push subscriptions could not be removed.")
+    finally:
+        _close_cursor(cursor)
 
 
 def _razorpay_webhook_secret():
@@ -702,6 +940,10 @@ def _store_private_upload(
     return f"{storage_key}/{filename}"
 
 
+def _new_worker_profile_photo_path(extension: str) -> str:
+    return f"{PROFILE_PHOTO_STORAGE_KEY}/{secrets.token_hex(16)}{extension}"
+
+
 def _store_worker_profile_photo(photo_data) -> str:
     image_bytes, extension = photo_data
     return _store_private_upload(
@@ -710,6 +952,100 @@ def _store_worker_profile_photo(photo_data) -> str:
         PROFILE_PHOTO_UPLOAD_DIR,
         PROFILE_PHOTO_STORAGE_KEY,
     )
+
+
+def _prepare_worker_profile_photo_storage(photo_data):
+    """Store photo on local disk when writable, or queue MySQL storage."""
+    if not os.environ.get("VERCEL"):
+        try:
+            return _store_worker_profile_photo(photo_data), False
+        except OSError:
+            current_app.logger.warning(
+                "Local worker profile photo directory is unavailable; using database storage."
+            )
+    _image_bytes, extension = photo_data
+    return _new_worker_profile_photo_path(extension), True
+
+
+def _ensure_worker_profile_photos_table(cursor) -> None:
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS worker_profile_photos (
+          user_id BIGINT UNSIGNED NOT NULL,
+          photo_path VARCHAR(255) NOT NULL,
+          mime_type VARCHAR(32) NOT NULL,
+          photo_data MEDIUMBLOB NOT NULL,
+          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            ON UPDATE CURRENT_TIMESTAMP,
+          PRIMARY KEY (user_id),
+          CONSTRAINT fk_worker_profile_photos_worker
+            FOREIGN KEY (user_id) REFERENCES worker_profiles (user_id)
+            ON DELETE CASCADE
+        ) ENGINE=InnoDB
+        """
+    )
+
+
+def _prepare_worker_profile_photos_table(connection) -> None:
+    cursor = connection.cursor()
+    try:
+        cursor.execute("SELECT 1 FROM worker_profile_photos LIMIT 1")
+        cursor.fetchone()
+    except mysql.connector.ProgrammingError as error:
+        if getattr(error, "errno", None) != 1146:
+            raise
+        _ensure_worker_profile_photos_table(cursor)
+    finally:
+        _close_cursor(cursor)
+
+
+def _save_worker_profile_photo_in_db(
+    cursor, user_id: int, photo_path: str, photo_data
+) -> None:
+    image_bytes, extension = photo_data
+    mime_type = PROFILE_PHOTO_MIMETYPES[extension]
+    cursor.execute(
+        """
+        INSERT INTO worker_profile_photos (
+            user_id, photo_path, mime_type, photo_data
+        )
+        VALUES (%s, %s, %s, %s)
+        ON DUPLICATE KEY UPDATE
+            photo_path = VALUES(photo_path),
+            mime_type = VALUES(mime_type),
+            photo_data = VALUES(photo_data)
+        """,
+        (user_id, photo_path, mime_type, image_bytes),
+    )
+
+
+def _load_worker_profile_photo_from_db(user_id: int, photo_path: str):
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            """
+            SELECT mime_type, photo_data
+            FROM worker_profile_photos
+            WHERE user_id = %s AND photo_path = %s
+            """,
+            (user_id, photo_path),
+        )
+        row = cursor.fetchone()
+    except mysql.connector.ProgrammingError as error:
+        if getattr(error, "errno", None) == 1146:
+            return None
+        raise
+    finally:
+        _close_cursor(cursor)
+
+    if (
+        not row
+        or row.get("mime_type") not in PROFILE_PHOTO_MIMETYPES.values()
+        or not row.get("photo_data")
+    ):
+        return None
+    return row
 
 
 def _worker_profile_photo_file(photo_path):
@@ -1761,6 +2097,7 @@ def apply_to_job(job_id: int):
     user_id = session["user_id"]
     connection = get_db_connection()
     cursor = connection.cursor()
+    push_notification = None
     try:
         cursor.execute(
             """
@@ -1777,7 +2114,44 @@ def apply_to_job(job_id: int):
             connection.rollback()
             flash("This job is no longer accepting applications.", "error")
             return redirect(url_for("jobs"))
+        application_id = cursor.lastrowid
+        cursor.execute(
+            """
+            SELECT a.application_id, j.employer_user_id, j.title AS job_title,
+                   worker.name AS worker_name
+            FROM applications AS a
+            JOIN jobs AS j ON j.job_id = a.job_id
+            JOIN users AS worker ON worker.user_id = a.worker_user_id
+            WHERE a.application_id = %s AND a.worker_user_id = %s
+            """,
+            (application_id, user_id),
+        )
+        application = cursor.fetchone()
+        if application is None:
+            connection.rollback()
+            current_app.logger.error(
+                "WorkConnect could not find the new application notification context."
+            )
+            raise DatabaseConnectionError(
+                "Unable to complete the job application."
+            )
+        title = "New job application"
+        body = f"{application['worker_name']} applied for {application['job_title']}."
+        notification_id = _insert_application_notification(
+            cursor,
+            application["employer_user_id"],
+            application["application_id"],
+            "application_received",
+            title,
+            body,
+        )
         connection.commit()
+        push_notification = (
+            application["employer_user_id"],
+            notification_id,
+            title,
+            body,
+        )
     except mysql.connector.IntegrityError as error:
         _rollback(connection)
         if error.errno == 1062:
@@ -1796,6 +2170,8 @@ def apply_to_job(job_id: int):
     finally:
         _close_cursor(cursor)
 
+    if push_notification is not None:
+        _send_push_notification(*push_notification)
     flash("Your application has been submitted.", "success")
     return redirect(url_for("worker_dashboard"))
 
@@ -1808,7 +2184,13 @@ def register():
         )
 
     if request.method == "GET":
-        return render_template("register.html")
+        requested_account_type = request.args.get("account_type", "")
+        account_type = (
+            requested_account_type
+            if requested_account_type in {"worker", "employer"}
+            else ""
+        )
+        return render_template("register.html", account_type=account_type)
 
     name = request.form.get("name", "").strip()
     email = request.form.get("email", "").strip().lower()
@@ -1846,9 +2228,20 @@ def register():
         return render_template("register.html", **form_data, error=error), 400
 
     connection = get_db_connection()
-    cursor = connection.cursor()
     profile_photo_path = None
+    store_photo_in_db = False
+    stored_on_disk = False
+    cursor = None
     try:
+        if account_type == "worker" and profile_photo is not None:
+            profile_photo_path, store_photo_in_db = (
+                _prepare_worker_profile_photo_storage(profile_photo)
+            )
+            stored_on_disk = not store_photo_in_db
+            if store_photo_in_db:
+                _prepare_worker_profile_photos_table(connection)
+
+        cursor = connection.cursor()
         cursor.execute(
             """
             INSERT INTO users (name, email, password_hash, account_type)
@@ -1858,8 +2251,6 @@ def register():
         )
         user_id = cursor.lastrowid
         if account_type == "worker":
-            if profile_photo is not None:
-                profile_photo_path = _store_worker_profile_photo(profile_photo)
             cursor.execute(
                 """
                 INSERT INTO worker_profiles (user_id, profile_photo_path)
@@ -1867,6 +2258,10 @@ def register():
                 """,
                 (user_id, profile_photo_path),
             )
+            if store_photo_in_db:
+                _save_worker_profile_photo_in_db(
+                    cursor, user_id, profile_photo_path, profile_photo
+                )
         else:
             cursor.execute(
                 "INSERT INTO employer_profiles (user_id) VALUES (%s)", (user_id,)
@@ -1874,7 +2269,8 @@ def register():
         connection.commit()
     except OSError:
         _rollback(connection)
-        _delete_worker_profile_photo(profile_photo_path)
+        if stored_on_disk:
+            _delete_worker_profile_photo(profile_photo_path)
         current_app.logger.error("WorkConnect could not store a registration profile photo.")
         return render_template(
             "register.html",
@@ -1883,7 +2279,8 @@ def register():
         ), 503
     except mysql.connector.IntegrityError:
         _rollback(connection)
-        _delete_worker_profile_photo(profile_photo_path)
+        if stored_on_disk:
+            _delete_worker_profile_photo(profile_photo_path)
         current_app.logger.info("WorkConnect registration rejected by a database constraint.")
         return render_template(
             "register.html",
@@ -1892,27 +2289,46 @@ def register():
         ), 400
     except mysql.connector.Error:
         _rollback(connection)
-        _delete_worker_profile_photo(profile_photo_path)
+        if stored_on_disk:
+            _delete_worker_profile_photo(profile_photo_path)
         current_app.logger.error("WorkConnect registration database operation failed.")
         raise DatabaseConnectionError(
             "Unable to complete WorkConnect registration."
         ) from None
     finally:
-        _close_cursor(cursor)
+        if cursor is not None:
+            _close_cursor(cursor)
 
     _create_session(user_id, account_type)
     return redirect(_dashboard_url(account_type))
 
 
+def _safe_local_redirect_url(target: str) -> str | None:
+    if (
+        not isinstance(target, str)
+        or not target.startswith("/")
+        or target.startswith("//")
+        or "\\" in target
+        or any(ord(character) < 32 or ord(character) == 127 for character in target)
+    ):
+        return None
+    parsed = urlsplit(target)
+    if parsed.scheme or parsed.netloc:
+        return None
+    return target
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
+    next_url = _safe_local_redirect_url(request.values.get("next", ""))
     if session.get("user_id"):
         return redirect(
-            _dashboard_url(session["account_type"], session.get("is_admin", False))
+            next_url
+            or _dashboard_url(session["account_type"], session.get("is_admin", False))
         )
 
     if request.method == "GET":
-        return render_template("login.html")
+        return render_template("login.html", next_url=next_url)
 
     email = request.form.get("email", "").strip().lower()
     password = request.form.get("password", "")
@@ -1920,6 +2336,7 @@ def login():
         return render_template(
             "login.html",
             email=email,
+            next_url=next_url,
             error="Your form session expired. Reload the page and try again.",
         ), 400
     if (
@@ -1928,7 +2345,9 @@ def login():
         or not password
         or len(password) > 128
     ):
-        return render_template("login.html", email=email, error=LOGIN_ERROR), 400
+        return render_template(
+            "login.html", email=email, next_url=next_url, error=LOGIN_ERROR
+        ), 400
 
     connection = get_db_connection()
     cursor = connection.cursor(dictionary=True)
@@ -1955,11 +2374,15 @@ def login():
         password_matches = False
 
     if user is None or not password_matches:
-        return render_template("login.html", email=email, error=LOGIN_ERROR), 400
+        return render_template(
+            "login.html", email=email, next_url=next_url, error=LOGIN_ERROR
+        ), 400
 
     is_admin = bool(user.get("is_admin", False))
     _create_session(user["user_id"], user["account_type"], is_admin)
-    return redirect(_dashboard_url(user["account_type"], is_admin))
+    return redirect(
+        next_url or _dashboard_url(user["account_type"], is_admin)
+    )
 
 
 @app.post("/logout")
@@ -1968,6 +2391,294 @@ def logout():
         abort(400)
     session.clear()
     return redirect(url_for("home"))
+
+
+def _notification_api_auth_error():
+    if not session.get("user_id"):
+        return jsonify(error="Sign in to manage notifications."), 401
+    if session.get("account_type") not in {"worker", "employer"}:
+        return jsonify(error="You are not authorized to manage notifications."), 403
+    return None
+
+
+@app.get("/notifications/push/config")
+def push_notification_config():
+    auth_error = _notification_api_auth_error()
+    if auth_error is not None:
+        return auth_error
+
+    try:
+        settings = _web_push_settings()
+    except WebPushConfigurationError as error:
+        current_app.logger.error("Web Push configuration is invalid.")
+        response = jsonify(configured=False, error=str(error))
+        response.status_code = 503
+    else:
+        if settings is None:
+            response = jsonify(
+                configured=False,
+                error=(
+                    "Browser push is not configured. Set VAPID_PUBLIC_KEY, "
+                    "VAPID_PRIVATE_KEY, and VAPID_SUBJECT on the server."
+                ),
+            )
+        else:
+            response = jsonify(configured=True, public_key=settings[0])
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.post("/notifications/push/subscribe")
+def save_push_subscription():
+    auth_error = _notification_api_auth_error()
+    if auth_error is not None:
+        return auth_error
+    if not _valid_csrf_token():
+        return jsonify(error="Your form session expired. Reload and try again."), 400
+    subscription = _validated_push_subscription(request.get_json(silent=True))
+    if subscription is None:
+        return jsonify(error="The browser returned an invalid push subscription."), 400
+    try:
+        settings = _web_push_settings()
+    except WebPushConfigurationError as error:
+        current_app.logger.error("Web Push configuration is invalid.")
+        return jsonify(error=str(error)), 503
+    if settings is None:
+        return jsonify(
+            error=(
+                "Browser push is not configured. Set VAPID_PUBLIC_KEY, "
+                "VAPID_PRIVATE_KEY, and VAPID_SUBJECT on the server."
+            )
+        ), 503
+
+    endpoint, p256dh, auth = subscription
+    endpoint_hash = hashlib.sha256(endpoint.encode("utf-8")).digest()
+    connection = get_db_connection()
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            """
+            INSERT INTO push_subscriptions (
+                user_id, endpoint_hash, endpoint, p256dh, auth
+            )
+            VALUES (%s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                user_id = VALUES(user_id),
+                endpoint = VALUES(endpoint),
+                p256dh = VALUES(p256dh),
+                auth = VALUES(auth),
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (session["user_id"], endpoint_hash, endpoint, p256dh, auth),
+        )
+        connection.commit()
+    except mysql.connector.Error:
+        _rollback(connection)
+        current_app.logger.error("WorkConnect could not save a push subscription.")
+        return jsonify(error="WorkConnect could not save this device subscription."), 500
+    finally:
+        _close_cursor(cursor)
+
+    return jsonify(saved=True)
+
+
+@app.post("/notifications/push/unsubscribe")
+def delete_push_subscription():
+    auth_error = _notification_api_auth_error()
+    if auth_error is not None:
+        return auth_error
+    if not _valid_csrf_token():
+        return jsonify(error="Your form session expired. Reload and try again."), 400
+
+    data = request.get_json(silent=True)
+    endpoint = data.get("endpoint") if isinstance(data, dict) else None
+    if (
+        not isinstance(endpoint, str)
+        or len(endpoint) > 2048
+        or _validated_push_subscription(data) is None
+    ):
+        return jsonify(error="The browser returned an invalid push subscription."), 400
+
+    endpoint_hash = hashlib.sha256(endpoint.encode("utf-8")).digest()
+    connection = get_db_connection()
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            """
+            DELETE FROM push_subscriptions
+            WHERE user_id = %s AND endpoint_hash = %s
+            """,
+            (session["user_id"], endpoint_hash),
+        )
+        connection.commit()
+    except mysql.connector.Error:
+        _rollback(connection)
+        current_app.logger.error("WorkConnect could not remove a push subscription.")
+        return jsonify(error="WorkConnect could not remove this device subscription."), 500
+    finally:
+        _close_cursor(cursor)
+
+    return jsonify(removed=True)
+
+
+@app.get("/notifications/unread-count")
+def unread_notification_count():
+    auth_error = _notification_api_auth_error()
+    if auth_error is not None:
+        return auth_error
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            """
+            SELECT COUNT(*) AS unread_count
+            FROM notifications
+            WHERE user_id = %s AND read_at IS NULL
+            """,
+            (session["user_id"],),
+        )
+        result = cursor.fetchone()
+    except mysql.connector.Error:
+        current_app.logger.error("WorkConnect could not load unread notifications.")
+        return jsonify(error="Notification count is temporarily unavailable."), 500
+    finally:
+        _close_cursor(cursor)
+
+    response = jsonify(unread_count=int(result["unread_count"]))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.get("/notifications")
+def notification_history():
+    if not session.get("user_id"):
+        return redirect(url_for("login"))
+    if session.get("account_type") not in {"worker", "employer"}:
+        abort(403)
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            """
+            SELECT notification_id, notification_type, title, body,
+                   created_at, read_at
+            FROM notifications
+            WHERE user_id = %s
+            ORDER BY created_at DESC, notification_id DESC
+            LIMIT 100
+            """,
+            (session["user_id"],),
+        )
+        notifications = cursor.fetchall()
+        cursor.execute(
+            """
+            SELECT COUNT(*) AS unread_count
+            FROM notifications
+            WHERE user_id = %s AND read_at IS NULL
+            """,
+            (session["user_id"],),
+        )
+        unread_count = int(cursor.fetchone()["unread_count"])
+    except mysql.connector.Error:
+        current_app.logger.error("WorkConnect could not load notification history.")
+        raise DatabaseConnectionError(
+            "Unable to load notification history."
+        ) from None
+    finally:
+        _close_cursor(cursor)
+
+    response = current_app.make_response(
+        render_template(
+            "notifications.html",
+            notifications=notifications,
+            unread_count=unread_count,
+        )
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.get("/notifications/<int:notification_id>/open")
+def open_notification(notification_id: int):
+    if not session.get("user_id"):
+        return redirect(
+            url_for(
+                "login",
+                next=url_for(
+                    "open_notification", notification_id=notification_id
+                ),
+            )
+        )
+    account_type = session.get("account_type")
+    if account_type not in {"worker", "employer"}:
+        abort(403)
+
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            """
+            SELECT n.notification_type, a.job_id, a.worker_user_id,
+                   j.employer_user_id
+            FROM notifications AS n
+            JOIN applications AS a ON a.application_id = n.application_id
+            JOIN jobs AS j ON j.job_id = a.job_id
+            WHERE n.notification_id = %s AND n.user_id = %s
+            """,
+            (notification_id, session["user_id"]),
+        )
+        notification = cursor.fetchone()
+        if notification is None:
+            abort(404)
+        if (
+            notification["notification_type"] == "application_received"
+            and account_type == "employer"
+            and notification["employer_user_id"] == session["user_id"]
+        ):
+            target = url_for("job_applicants", job_id=notification["job_id"])
+        elif (
+            notification["notification_type"] == "application_status_changed"
+            and account_type == "worker"
+            and notification["worker_user_id"] == session["user_id"]
+        ):
+            target = url_for("job_detail", job_id=notification["job_id"])
+        else:
+            abort(404)
+
+        cursor.execute(
+            """
+            UPDATE notifications
+            SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP)
+            WHERE notification_id = %s AND user_id = %s
+            """,
+            (notification_id, session["user_id"]),
+        )
+        connection.commit()
+    except mysql.connector.Error:
+        _rollback(connection)
+        current_app.logger.error("WorkConnect could not mark a notification as read.")
+        raise DatabaseConnectionError(
+            "Unable to open this notification."
+        ) from None
+    finally:
+        _close_cursor(cursor)
+
+    return redirect(target)
+
+
+@app.get("/service-worker.js")
+def service_worker():
+    response = current_app.make_response(
+        send_file(
+            PROJECT_ROOT / "static" / "service-worker.js",
+            mimetype="application/javascript",
+        )
+    )
+    response.headers["Service-Worker-Allowed"] = "/"
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.get("/worker/dashboard")
@@ -2709,7 +3420,25 @@ def update_application_status(job_id: int, application_id: int):
 
     connection = get_db_connection()
     cursor = connection.cursor(dictionary=True)
+    push_notification = None
     try:
+        cursor.execute(
+            """
+            SELECT a.application_id, a.worker_user_id, a.status,
+                   a.work_status, a.arrival_status, j.title AS job_title
+            FROM applications AS a
+            JOIN jobs AS j ON j.job_id = a.job_id
+            WHERE a.application_id = %s AND a.job_id = %s
+              AND j.employer_user_id = %s
+            FOR UPDATE
+            """,
+            (application_id, job_id, session["user_id"]),
+        )
+        previous_application = cursor.fetchone()
+        if previous_application is None:
+            connection.rollback()
+            abort(404)
+
         cursor.execute(
             """
             UPDATE applications AS a
@@ -2736,6 +3465,9 @@ def update_application_status(job_id: int, application_id: int):
                 session["user_id"],
                 new_status,
             ),
+        )
+        status_changed = (
+            previous_application["status"] != new_status and cursor.rowcount != 0
         )
         if cursor.rowcount == 0:
             cursor.execute(
@@ -2811,6 +3543,29 @@ def update_application_status(job_id: int, application_id: int):
                     """,
                     (application_id, hired_application["worker_user_id"]),
                 )
+        if status_changed:
+            title = "Application status updated"
+            status_label = APPLICATION_STATUS_LABELS.get(
+                new_status, new_status.title()
+            )
+            body = (
+                f"Your application for {previous_application['job_title']} "
+                f"is now {status_label.lower()}."
+            )
+            notification_id = _insert_application_notification(
+                cursor,
+                previous_application["worker_user_id"],
+                application_id,
+                "application_status_changed",
+                title,
+                body,
+            )
+            push_notification = (
+                previous_application["worker_user_id"],
+                notification_id,
+                title,
+                body,
+            )
         connection.commit()
     except mysql.connector.Error:
         _rollback(connection)
@@ -2821,6 +3576,8 @@ def update_application_status(job_id: int, application_id: int):
     finally:
         _close_cursor(cursor)
 
+    if push_notification is not None:
+        _send_push_notification(*push_notification)
     flash("Application status updated.", "success")
     return redirect(url_for("job_applicants", job_id=job_id))
 
@@ -4092,18 +4849,27 @@ def worker_profile_photo(user_id: int):
     finally:
         _close_cursor(cursor)
 
-    photo_file = _worker_profile_photo_file(
-        worker["profile_photo_path"] if worker else None
-    )
-    if photo_file is None or not photo_file.is_file():
+    photo_path = worker["profile_photo_path"] if worker else None
+    photo_file = _worker_profile_photo_file(photo_path)
+    if photo_file is None:
         abort(404)
 
-    mimetype = {
-        ".jpg": "image/jpeg",
-        ".png": "image/png",
-        ".webp": "image/webp",
-    }[photo_file.suffix]
-    response = send_file(photo_file, mimetype=mimetype, conditional=False)
+    if photo_file.is_file():
+        mimetype = PROFILE_PHOTO_MIMETYPES[photo_file.suffix]
+        response = send_file(photo_file, mimetype=mimetype, conditional=False)
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    db_photo = _load_worker_profile_photo_from_db(user_id, photo_path)
+    if db_photo is None:
+        abort(404)
+
+    response = send_file(
+        io.BytesIO(bytes(db_photo["photo_data"])),
+        mimetype=db_photo["mime_type"],
+        conditional=False,
+    )
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
@@ -4444,18 +5210,18 @@ def worker_profile():
 
     previous_photo_path = worker["profile_photo_path"]
     new_photo_path = previous_photo_path
-    if profile_photo is not None:
-        try:
-            new_photo_path = _store_worker_profile_photo(profile_photo)
-        except OSError:
-            current_app.logger.error("WorkConnect could not store a worker profile photo.")
-            return profile_response(
-                "The profile photo could not be saved. Please try again.",
-                503,
-            )
-
+    store_photo_in_db = False
+    stored_on_disk = False
     cursor = None
     try:
+        if profile_photo is not None:
+            new_photo_path, store_photo_in_db = (
+                _prepare_worker_profile_photo_storage(profile_photo)
+            )
+            stored_on_disk = not store_photo_in_db
+            if store_photo_in_db:
+                _prepare_worker_profile_photos_table(connection)
+
         cursor = connection.cursor()
         cursor.execute(
             "UPDATE users SET name = %s WHERE user_id = %s AND account_type = 'worker'",
@@ -4477,20 +5243,23 @@ def worker_profile():
                 user_id,
             ),
         )
+        if store_photo_in_db:
+            _save_worker_profile_photo_in_db(
+                cursor, user_id, new_photo_path, profile_photo
+            )
         connection.commit()
     except mysql.connector.Error:
         _rollback(connection)
-        if profile_photo is not None:
+        if stored_on_disk:
             _delete_worker_profile_photo(new_photo_path)
         current_app.logger.error("WorkConnect worker profile update failed.")
         raise DatabaseConnectionError(
             "Unable to update the worker profile."
         ) from None
     finally:
-        if cursor is not None:
-            _close_cursor(cursor)
+        _close_cursor(cursor)
 
-    if profile_photo is not None:
+    if stored_on_disk:
         _delete_worker_profile_photo(previous_photo_path)
     return redirect(url_for("worker_dashboard"))
 
@@ -4505,7 +5274,6 @@ def employer_profile():
         cursor.execute(
             """
             SELECT u.name AS contact_name, ep.organization_name, ep.location,
-                   ep.phone_number, ep.phone_verified_at,
                    ep.phone_number, ep.phone_verified_at
             FROM users AS u
             JOIN employer_profiles AS ep ON ep.user_id = u.user_id
@@ -4608,8 +5376,8 @@ def send_employer_phone_verification():
     try:
         _twilio_verify_settings()
     except PhoneVerificationConfigurationError:
-        current_app.logger.error("Twilio Verify is not configured.")
-        flash("Phone verification is temporarily unavailable.", "error")
+        current_app.logger.error("Twilio Verify configuration is missing or invalid.")
+        flash(PHONE_VERIFICATION_CONFIGURATION_MESSAGE, "error")
         return redirect(url_for("employer_profile"))
 
     connection = get_db_connection()
@@ -4695,8 +5463,8 @@ def verify_employer_phone():
     try:
         _twilio_verify_settings()
     except PhoneVerificationConfigurationError:
-        current_app.logger.error("Twilio Verify is not configured.")
-        flash("Phone verification is temporarily unavailable.", "error")
+        current_app.logger.error("Twilio Verify configuration is missing or invalid.")
+        flash(PHONE_VERIFICATION_CONFIGURATION_MESSAGE, "error")
         return redirect(url_for("employer_profile"))
 
     connection = get_db_connection()
@@ -5017,8 +5785,7 @@ def check_database():
             "Could not read sample jobs. Check the database settings and schema."
         ) from None
     finally:
-        if cursor is not None:
-            _close_cursor(cursor)
+        _close_cursor(cursor)
 
     job_ids = [str(job["job_id"]) for job in jobs]
     click.echo(f"MySQL connection succeeded; read {len(jobs)} job row(s).")

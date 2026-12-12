@@ -3,9 +3,14 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f6f7f4">
+    <meta name="theme-color" content="#071323">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="WorkConnect">
     <title>{% block title %}WorkConnect{% endblock %}</title>
     <meta name="description" content="{% block description %}Connecting local workers with nearby employers.{% endblock %}">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='images/workconnect-icon-180.png') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <script src="{{ url_for('static', filename='js/main.js') }}" defer></script>
   </head>
@@ -25,29 +30,41 @@
             {% if session.get('is_admin') %}
               <a href="{{ url_for('admin_verifications') }}">Admin verification</a>
             {% elif session.get('account_type') == 'worker' %}
-              <a href="{{ url_for('jobs') }}">Find Local Jobs</a>
-              <a href="{{ url_for('worker_dashboard') }}#applications">My Applications</a>
-              <a href="{{ url_for('worker_profile') }}">My Profile</a>
-              <a href="{{ url_for('worker_hired_jobs') }}">My Work History</a>
               <a href="{{ url_for('worker_dashboard') }}">Dashboard</a>
-              <a href="{{ url_for('worker_earnings') }}">My earnings</a>
+              <a href="{{ url_for('jobs') }}">Find jobs</a>
+              <a href="{{ url_for('worker_hired_jobs') }}">Hired jobs</a>
+              <a href="{{ url_for('worker_earnings') }}">Earnings</a>
+              <a href="{{ url_for('worker_profile') }}">My profile</a>
             {% elif session.get('account_type') == 'employer' %}
-              <a href="{{ url_for('employer_dashboard') }}#manage-applications">Hire Workers</a>
-              <a href="{{ url_for('new_job') }}">Post a Job</a>
-              <a href="{{ url_for('employer_dashboard') }}#posted-jobs">My Posted Jobs</a>
-              <a href="{{ url_for('employer_dashboard') }}#manage-applications">Manage Applications</a>
               <a href="{{ url_for('employer_dashboard') }}">Dashboard</a>
+              <a href="{{ url_for('employer_dashboard') }}#posted-jobs">My job posts</a>
+              <a href="{{ url_for('employer_dashboard') }}#manage-applications">Applications</a>
+              <a href="{{ url_for('new_job') }}">Post a job</a>
+              <a href="{{ url_for('employer_profile') }}">My profile</a>
+            {% endif %}
+            {% if not session.get('is_admin') and session.get('account_type') in ['worker', 'employer'] %}
+              <a
+                class="notification-bell"
+                href="{{ url_for('notification_history') }}"
+                aria-label="Notifications"
+                data-notification-bell
+                data-count-url="{{ url_for('unread_notification_count') }}">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+                </svg>
+                <span class="notification-bell-count" data-notification-count hidden>0</span>
+              </a>
             {% endif %}
             <form class="nav-logout-form" action="{{ url_for('logout') }}" method="post">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button class="nav-logout" type="submit">Log out</button>
             </form>
           {% else %}
-            <a href="{{ url_for('jobs') }}">Find jobs</a>
+            <a href="{{ url_for('jobs') }}">Browse jobs</a>
             <a href="{{ url_for('home') }}#for-workers">For workers</a>
-            <a href="{{ url_for('home') }}#post-a-job">For employers</a>
-            <a class="nav-login" href="{{ url_for('login') }}">Login</a>
-            <a class="nav-register" href="{{ url_for('register') }}">Register</a>
+            <a href="{{ url_for('home') }}#for-employers">For employers</a>
+            <a class="nav-login" href="{{ url_for('login') }}">Log in</a>
+            <a class="nav-register" href="{{ url_for('register') }}">Create account</a>
           {% endif %}
         </nav>
       </div>
@@ -73,7 +90,7 @@
           <span>WorkConnect</span>
         </a>
         <p>Bringing local work and local talent together.</p>
-        <small>&copy; 2026 WorkConnect. A college project.</small>
+        <small>&copy; 2026 WorkConnect.</small>
       </div>
     </footer>
   </body>

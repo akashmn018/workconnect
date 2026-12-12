@@ -5,6 +5,13 @@ backend/uploads/identity_verifications/
 .env
 .env.*
 !.env.example
+.envrc
+secrets/
+credentials/
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Python bytecode, test output, and virtual environments
 __pycache__/
@@ -20,12 +27,33 @@ venv/
 env/
 ENV/
 
+# JavaScript dependencies, deployment metadata, and generated build output
+node_modules/
+.vercel/
+.next/
+.vite/
+.turbo/
+dist/
+build/
+target/
+coverage/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
 # Private uploads, local seed records, and runtime artifacts
 uploads/
 backend/uploads/
 backend/seed.sql
 instance/
 *.log
+*.tmp
+*.temp
+*.swp
+*.swo
+*.bak
+*.orig
+*.rej
 
 # Operating-system files
 .DS_Store

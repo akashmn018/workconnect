@@ -2,6 +2,7 @@
 
 {% block title %}Worker dashboard | WorkConnect{% endblock %}
 {% block description %}Review your WorkConnect profile and job applications.{% endblock %}
+{% block body_class %}worker-dashboard-page{% endblock %}
 
 {% block content %}
   <section class="page-intro dashboard-intro">
@@ -11,6 +12,10 @@
       <p>Keep track of your profile and the jobs you’ve applied for.</p>
     </div>
   </section>
+
+  <div class="container notification-settings-container">
+    {% include "notification_settings.html" %}
+  </div>
 
   <section class="section dashboard-section">
     <div class="container dashboard-layout">

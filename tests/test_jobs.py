@@ -148,7 +148,7 @@ class JobRouteTests(unittest.TestCase):
         self.assertIn(b"Garden assistant", response.data)
         self.assertIn(b"Help care for local gardens.", response.data)
         self.assertIn(b'class="category-icon"', response.data)
-        self.assertIn(b"Apply Now", response.data)
+        self.assertIn(b"View job &amp; apply", response.data)
         self.assertIn(b'href="/jobs/12"', response.data)
         self.assertIn(b'value="Gardening" selected', response.data)
         statement, parameters = connection.statements[0]

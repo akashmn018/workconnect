@@ -2,7 +2,8 @@ import os
 import unittest
 from datetime import datetime
 from decimal import Decimal
-from unittest.mock import patch
+from urllib.parse import parse_qs
+from unittest.mock import MagicMock, Mock, patch
 
 import mysql.connector
 
@@ -69,9 +70,23 @@ class ApplicationRouteTests(unittest.TestCase):
 
     def test_worker_applies_once_to_an_open_job(self):
         self._set_session("worker", 12)
-        connection = ApplicationConnection(rowcounts=[1])
+        connection = ApplicationConnection(
+            results=[
+                {
+                    "application_id": 41,
+                    "employer_user_id": 20,
+                    "job_title": "Painter",
+                    "worker_name": "Asha Kumar",
+                }
+            ],
+            rowcounts=[1],
+        )
 
-        with patch.object(workconnect, "get_db_connection", return_value=connection):
+        with patch.object(
+            workconnect, "_send_push_notification"
+        ) as send_push, patch.object(
+            workconnect, "get_db_connection", return_value=connection
+        ):
             response = self.client.post(
                 "/jobs/7/apply", data={"csrf_token": "test-csrf-token"}
             )
@@ -84,6 +99,21 @@ class ApplicationRouteTests(unittest.TestCase):
         self.assertIn("j.deadline >= CURRENT_DATE", statement)
         self.assertIn("JOIN worker_profiles", statement)
         self.assertEqual(parameters, (12, 12, 7))
+        notification_insert = connection.statements[2]
+        self.assertIn("INSERT INTO notifications", notification_insert[0])
+        self.assertEqual(
+            notification_insert[1],
+            (
+                20,
+                41,
+                "application_received",
+                "New job application",
+                "Asha Kumar applied for Painter.",
+            ),
+        )
+        send_push.assert_called_once_with(
+            20, 41, "New job application", "Asha Kumar applied for Painter."
+        )
         self.assertEqual(connection.commits, 1)
 
     def test_worker_job_detail_displays_existing_application_status(self):
@@ -1396,6 +1426,97 @@ class ApplicationRouteTests(unittest.TestCase):
         )
         send_code.assert_called_once_with("+14155550123")
         self.assertEqual(connection.commits, 1)
+        with self.client.session_transaction() as browser_session:
+            self.assertIn(
+                ("success", "A verification code was sent to your phone."),
+                browser_session["_flashes"],
+            )
+
+    def test_phone_verification_reports_missing_twilio_configuration(self):
+        self._set_session("employer", 20)
+        requests = (
+            (
+                "/employer/profile/phone/send-code",
+                {"phone_number": "+14155550123"},
+            ),
+            (
+                "/employer/profile/phone/verify",
+                {"verification_code": "123456"},
+            ),
+        )
+        for endpoint, form_data in requests:
+            with self.subTest(endpoint=endpoint):
+                with patch.object(
+                    workconnect,
+                    "_twilio_verify_settings",
+                    side_effect=workconnect.PhoneVerificationConfigurationError(),
+                ), patch.object(workconnect, "get_db_connection") as get_connection:
+                    response = self.client.post(
+                        endpoint,
+                        data={"csrf_token": "test-csrf-token", **form_data},
+                    )
+
+                self.assertEqual(response.status_code, 302)
+                get_connection.assert_not_called()
+                with self.client.session_transaction() as browser_session:
+                    self.assertIn(
+                        (
+                            "error",
+                            workconnect.PHONE_VERIFICATION_CONFIGURATION_MESSAGE,
+                        ),
+                        browser_session["_flashes"],
+                    )
+
+    def test_twilio_verify_uses_sms_create_and_approval_check_endpoints(self):
+        account_sid = "AC" + "a" * 32
+        service_sid = "VA" + "b" * 32
+        account_token = "test-account-token"
+
+        def response_with(payload):
+            response = Mock()
+            response.read.return_value = payload
+            context_manager = MagicMock()
+            context_manager.__enter__.return_value = response
+            return context_manager
+
+        with patch.dict(
+            os.environ,
+            {
+                "TWILIO_ACCOUNT_SID": account_sid,
+                "TWILIO_AUTH_TOKEN": account_token,
+                "TWILIO_VERIFY_SERVICE_SID": service_sid,
+            },
+        ), patch.object(
+            workconnect,
+            "urlopen",
+            side_effect=[
+                response_with(b'{"status":"pending"}'),
+                response_with(b'{"status":"approved"}'),
+            ],
+        ) as send_request:
+            workconnect._start_phone_verification("+14155550123")
+            self.assertTrue(
+                workconnect._check_phone_verification("+14155550123", "123456")
+            )
+
+        start_request = send_request.call_args_list[0].args[0]
+        check_request = send_request.call_args_list[1].args[0]
+        self.assertEqual(
+            start_request.full_url,
+            f"https://verify.twilio.com/v2/Services/{service_sid}/Verifications",
+        )
+        self.assertEqual(
+            parse_qs(start_request.data.decode("ascii")),
+            {"To": ["+14155550123"], "Channel": ["sms"]},
+        )
+        self.assertEqual(
+            check_request.full_url,
+            f"https://verify.twilio.com/v2/Services/{service_sid}/VerificationCheck",
+        )
+        self.assertEqual(
+            parse_qs(check_request.data.decode("ascii")),
+            {"To": ["+14155550123"], "Code": ["123456"]},
+        )
 
     def test_employer_phone_verification_rejects_bad_number_and_rate_limits(self):
         self._set_session("employer", 20)
@@ -1463,6 +1584,11 @@ class ApplicationRouteTests(unittest.TestCase):
         self.assertIn("SET phone_verified_at = CURRENT_TIMESTAMP", connection.statements[1][0])
         self.assertEqual(connection.statements[1][1], (20, phone_number))
         self.assertEqual(connection.commits, 1)
+        with self.client.session_transaction() as browser_session:
+            self.assertIn(
+                ("success", "Your phone number is verified."),
+                browser_session["_flashes"],
+            )
 
         invalid_connection = ApplicationConnection(
             results=[{"phone_number": phone_number}], rowcounts=[1]
@@ -1484,6 +1610,11 @@ class ApplicationRouteTests(unittest.TestCase):
         self.assertEqual(invalid_code.status_code, 302)
         self.assertEqual(len(invalid_connection.statements), 1)
         self.assertEqual(invalid_connection.commits, 0)
+        with self.client.session_transaction() as browser_session:
+            self.assertIn(
+                ("error", "That verification code is invalid or expired."),
+                browser_session["_flashes"],
+            )
 
     def test_chat_api_returns_persisted_messages_and_marks_them_read(self):
         self._set_session("worker", 12)
@@ -1904,8 +2035,24 @@ class ApplicationRouteTests(unittest.TestCase):
 
     def test_employer_updates_only_owned_applications_to_allowed_statuses(self):
         self._set_session("employer", 20)
-        connection = ApplicationConnection(rowcounts=[1])
-        with patch.object(workconnect, "get_db_connection", return_value=connection):
+        connection = ApplicationConnection(
+            results=[
+                {
+                    "application_id": 31,
+                    "worker_user_id": 12,
+                    "status": "pending",
+                    "work_status": "not_started",
+                    "arrival_status": "not_arrived",
+                    "job_title": "Painter",
+                }
+            ],
+            rowcounts=[1],
+        )
+        with patch.object(
+            workconnect, "_send_push_notification"
+        ) as send_push, patch.object(
+            workconnect, "get_db_connection", return_value=connection
+        ):
             response = self.client.post(
                 "/employer/jobs/7/applicants/31/status",
                 data={"csrf_token": "test-csrf-token", "status": "shortlisted"},
@@ -1915,12 +2062,33 @@ class ApplicationRouteTests(unittest.TestCase):
         self.assertTrue(
             response.headers["Location"].endswith("/employer/jobs/7/applicants")
         )
-        statement, parameters = connection.statements[0]
+        statement, parameters = connection.statements[1]
         self.assertIn("JOIN jobs AS j", statement)
         self.assertIn("j.employer_user_id = %s", statement)
         self.assertEqual(
             parameters,
             ("shortlisted", "shortlisted", "shortlisted", 31, 7, 20, "shortlisted"),
+        )
+        notification_insert = next(
+            statement
+            for statement in connection.statements
+            if "INSERT INTO notifications" in statement[0]
+        )
+        self.assertEqual(
+            notification_insert[1],
+            (
+                12,
+                31,
+                "application_status_changed",
+                "Application status updated",
+                "Your application for Painter is now shortlisted.",
+            ),
+        )
+        send_push.assert_called_once_with(
+            12,
+            41,
+            "Application status updated",
+            "Your application for Painter is now shortlisted.",
         )
         self.assertEqual(connection.commits, 1)
 
@@ -1935,10 +2103,24 @@ class ApplicationRouteTests(unittest.TestCase):
     def test_hiring_creates_one_persistent_worker_notification(self):
         self._set_session("employer", 20)
         connection = ApplicationConnection(
-            results=[{"worker_user_id": 12, "notification_id": None}],
+            results=[
+                {
+                    "application_id": 31,
+                    "worker_user_id": 12,
+                    "status": "pending",
+                    "work_status": "not_started",
+                    "arrival_status": "not_arrived",
+                    "job_title": "Painter",
+                },
+                {"worker_user_id": 12, "notification_id": None},
+            ],
             rowcounts=[1],
         )
-        with patch.object(workconnect, "get_db_connection", return_value=connection):
+        with patch.object(
+            workconnect, "_send_push_notification"
+        ) as send_push, patch.object(
+            workconnect, "get_db_connection", return_value=connection
+        ):
             hired = self.client.post(
                 "/employer/jobs/7/applicants/31/status",
                 data={"csrf_token": "test-csrf-token", "status": "hired"},
@@ -1967,11 +2149,25 @@ class ApplicationRouteTests(unittest.TestCase):
         )
         self.assertEqual(arrival_code_insert[1][0], 31)
         self.assertEqual(len(arrival_code_insert[1][1]), 32)
+        send_push.assert_called_once_with(
+            12,
+            41,
+            "Application status updated",
+            "Your application for Painter is now hired.",
+        )
         self.assertEqual(connection.commits, 1)
 
         duplicate_connection = ApplicationConnection(
             results=[
-                {"application_id": 31},
+                {
+                    "application_id": 31,
+                    "worker_user_id": 12,
+                    "status": "hired",
+                    "work_status": "not_started",
+                    "arrival_status": "not_arrived",
+                    "job_title": "Painter",
+                },
+                {"application_id": 31, "work_status": "not_started", "arrival_status": "not_arrived"},
                 {"worker_user_id": 12, "notification_id": 87},
             ],
             rowcounts=[0],
@@ -1993,6 +2189,54 @@ class ApplicationRouteTests(unittest.TestCase):
         )
         self.assertEqual(duplicate_connection.commits, 1)
 
+    def test_rejecting_an_application_notifies_the_worker(self):
+        self._set_session("employer", 20)
+        connection = ApplicationConnection(
+            results=[
+                {
+                    "application_id": 31,
+                    "worker_user_id": 12,
+                    "status": "pending",
+                    "work_status": "not_started",
+                    "arrival_status": "not_arrived",
+                    "job_title": "Painter",
+                }
+            ],
+            rowcounts=[1],
+        )
+        with patch.object(
+            workconnect, "_send_push_notification"
+        ) as send_push, patch.object(
+            workconnect, "get_db_connection", return_value=connection
+        ):
+            response = self.client.post(
+                "/employer/jobs/7/applicants/31/status",
+                data={"csrf_token": "test-csrf-token", "status": "rejected"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        notification_insert = next(
+            statement
+            for statement in connection.statements
+            if "INSERT INTO notifications" in statement[0]
+        )
+        self.assertEqual(notification_insert[1][0:4], (
+            12,
+            31,
+            "application_status_changed",
+            "Application status updated",
+        ))
+        self.assertEqual(
+            notification_insert[1][4],
+            "Your application for Painter is now rejected.",
+        )
+        send_push.assert_called_once_with(
+            12,
+            41,
+            "Application status updated",
+            "Your application for Painter is now rejected.",
+        )
+
     def test_status_update_returns_404_for_another_employers_application(self):
         self._set_session("employer", 20)
         connection = ApplicationConnection(results=[None], rowcounts=[0])
@@ -2003,18 +2247,24 @@ class ApplicationRouteTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 404)
-        self.assertEqual(len(connection.statements), 2)
-        self.assertEqual(
-            connection.statements[0][1],
-            ("hired", "hired", "hired", 31, 7, 20, "hired"),
-        )
-        self.assertEqual(connection.statements[1][1], (31, 7, 20))
+        self.assertEqual(len(connection.statements), 1)
+        self.assertEqual(connection.statements[0][1], (31, 7, 20))
         self.assertEqual(connection.commits, 0)
 
     def test_employer_cannot_unhire_worker_after_work_has_started(self):
         self._set_session("employer", 20)
         connection = ApplicationConnection(
-            results=[{"application_id": 31, "work_status": "in_progress"}],
+            results=[
+                {
+                    "application_id": 31,
+                    "worker_user_id": 12,
+                    "status": "hired",
+                    "work_status": "in_progress",
+                    "arrival_status": "arrived",
+                    "job_title": "Painter",
+                },
+                {"application_id": 31, "work_status": "in_progress", "arrival_status": "arrived"},
+            ],
             rowcounts=[0],
         )
         with patch.object(workconnect, "get_db_connection", return_value=connection):
@@ -2038,18 +2288,33 @@ class ApplicationRouteTests(unittest.TestCase):
     def test_unchanged_application_status_is_still_a_successful_update(self):
         self._set_session("employer", 20)
         connection = ApplicationConnection(
-            results=[{"application_id": 31}],
+            results=[
+                {
+                    "application_id": 31,
+                    "worker_user_id": 12,
+                    "status": "pending",
+                    "work_status": "not_started",
+                    "arrival_status": "not_arrived",
+                    "job_title": "Painter",
+                },
+                {"application_id": 31, "work_status": "not_started", "arrival_status": "not_arrived"},
+            ],
             rowcounts=[0],
         )
-        with patch.object(workconnect, "get_db_connection", return_value=connection):
+        with patch.object(
+            workconnect, "_send_push_notification"
+        ) as send_push, patch.object(
+            workconnect, "get_db_connection", return_value=connection
+        ):
             response = self.client.post(
                 "/employer/jobs/7/applicants/31/status",
                 data={"csrf_token": "test-csrf-token", "status": "pending"},
             )
 
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(len(connection.statements), 4)
+        self.assertEqual(len(connection.statements), 5)
         self.assertEqual(connection.commits, 1)
+        send_push.assert_not_called()
 
 
 if __name__ == "__main__":

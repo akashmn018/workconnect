@@ -322,6 +322,113 @@ class AuthenticationRouteTests(unittest.TestCase):
             anonymous_response = anonymous_client.get("/workers/21/photo")
         self.assertEqual(anonymous_response.status_code, 302)
 
+    def test_worker_profile_photo_falls_back_to_database_when_disk_is_read_only(self):
+        with self.client.session_transaction() as browser_session:
+            browser_session["user_id"] = 21
+            browser_session["account_type"] = "worker"
+        connection = FakeConnection(
+            result={
+                "user_id": 21,
+                "name": "Asha",
+                "email": "asha@example.test",
+                "location": "Greenfield",
+                "skills": "Painting",
+                "experience_years": 3,
+                "contact_visible": False,
+                "profile_photo_path": None,
+                "verification_status": "not_verified",
+                "verification_rejection_reason": None,
+                "verification_submitted_at": None,
+                "verification_reviewed_at": None,
+            }
+        )
+        with patch.object(
+            workconnect, "get_db_connection", return_value=connection
+        ), patch.object(
+            workconnect,
+            "_store_worker_profile_photo",
+            side_effect=OSError("Read-only file system"),
+        ):
+            csrf = self._csrf_token("/worker/profile")
+            response = self.client.post(
+                "/worker/profile",
+                data={
+                    "csrf_token": csrf,
+                    "name": "Asha Kumar",
+                    "location": "Greenfield",
+                    "skills": "Painting",
+                    "profile_photo": self._photo_upload("PNG", "worker-photo.png"),
+                },
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.headers["Location"].endswith("/worker/dashboard"))
+        self.assertEqual(connection.commits, 1)
+        update_cursor = connection.cursors[3]
+        self.assertIn("UPDATE worker_profiles", update_cursor.statements[1][0])
+        stored_path = update_cursor.statements[1][1][4]
+        self.assertRegex(stored_path, r"^worker_profiles/[a-f0-9]{32}\.png$")
+        photo_insert = update_cursor.statements[2]
+        self.assertIn("INSERT INTO worker_profile_photos", photo_insert[0])
+        self.assertEqual(photo_insert[1][0], 21)
+        self.assertEqual(photo_insert[1][1], stored_path)
+        self.assertEqual(photo_insert[1][2], "image/png")
+        self.assertTrue(bytes(photo_insert[1][3]).startswith(b"\x89PNG"))
+
+    def test_worker_profile_photo_serves_from_database_when_not_on_disk(self):
+        with self.client.session_transaction() as browser_session:
+            browser_session["user_id"] = 21
+            browser_session["account_type"] = "worker"
+        photo_path = "worker_profiles/" + ("e" * 32) + ".webp"
+        photo_bytes, _ = self._photo_upload("WEBP", "worker-photo.webp")
+        raw_bytes = photo_bytes.getvalue()
+        connection = FakeConnection(result={"profile_photo_path": photo_path})
+        with tempfile.TemporaryDirectory() as empty_dir:
+            with patch.object(
+                workconnect, "PROFILE_PHOTO_UPLOAD_DIR", Path(empty_dir)
+            ), patch.object(
+                workconnect, "get_db_connection", return_value=connection
+            ), patch.object(
+                workconnect,
+                "_load_worker_profile_photo_from_db",
+                return_value={"mime_type": "image/webp", "photo_data": raw_bytes},
+            ):
+                response = self.client.get("/workers/21/photo")
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, "image/webp")
+            self.assertEqual(response.data, raw_bytes)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+            response.close()
+
+    def test_worker_registration_uses_database_photo_storage_on_vercel(self):
+        csrf = self._csrf_token("/register")
+        connection = FakeConnection()
+        with patch.dict(os.environ, {"VERCEL": "1"}), patch.object(
+            workconnect, "get_db_connection", return_value=connection
+        ), patch.object(
+            workconnect, "_store_worker_profile_photo"
+        ) as store_disk:
+            response = self.client.post(
+                "/register",
+                data={
+                    "csrf_token": csrf,
+                    "name": "Asha Kumar",
+                    "email": "vercel-photo@example.test",
+                    "password": "a-strong-password",
+                    "account_type": "worker",
+                    "profile_photo": self._photo_upload("JPEG", "worker-photo.jpg"),
+                },
+            )
+
+        self.assertEqual(response.status_code, 302)
+        store_disk.assert_not_called()
+        self.assertEqual(connection.commits, 1)
+        insert_cursor = connection.cursors[1]
+        self.assertIn("INSERT INTO worker_profile_photos", insert_cursor.statements[2][0])
+        self.assertEqual(insert_cursor.statements[2][1][2], "image/jpeg")
+
     def test_employer_cannot_upload_a_worker_profile_photo(self):
         with self.client.session_transaction() as browser_session:
             browser_session["user_id"] = 31
@@ -424,6 +531,36 @@ class AuthenticationRouteTests(unittest.TestCase):
             self.assertEqual(browser_session["account_type"], "employer")
             self.assertNotIn("password_hash", browser_session)
 
+    def test_login_redirects_to_safe_notification_destination(self):
+        csrf = self._csrf_token("/login?next=%2Fnotifications%2F61%2Fopen")
+        connection = FakeConnection(
+            result={
+                "user_id": 12,
+                "account_type": "worker",
+                "password_hash": generate_password_hash("correct-password"),
+            }
+        )
+
+        with patch.object(workconnect, "get_db_connection", return_value=connection):
+            response = self.client.post(
+                "/login",
+                data={
+                    "csrf_token": csrf,
+                    "next": "/notifications/61/open",
+                    "email": "worker@example.test",
+                    "password": "correct-password",
+                },
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers["Location"], "/notifications/61/open")
+
+    def test_login_ignores_external_next_destination(self):
+        response = self.client.get("/login?next=https%3A%2F%2Fexample.com")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(b'name="next"', response.data)
+
     def test_worker_login_reads_database_role_and_redirects_to_worker_dashboard(self):
         csrf = self._csrf_token("/login")
         connection = FakeConnection(
@@ -511,14 +648,14 @@ class AuthenticationRouteTests(unittest.TestCase):
             b"</nav>", 1
         )[0]
         for label in (
-            b"Find Local Jobs",
-            b"My Applications",
-            b"My Profile",
-            b"My Work History",
-            b"My earnings",
+            b"Dashboard",
+            b"Find jobs",
+            b"Hired jobs",
+            b"Earnings",
+            b"My profile",
         ):
             self.assertIn(label, navigation)
-        for label in (b"Hire Workers", b"Post a Job", b"My Posted Jobs", b"Manage Applications"):
+        for label in (b"Applications", b"Post a job", b"My job posts"):
             self.assertNotIn(label, navigation)
 
     def test_employer_navigation_shows_only_employer_features(self):
@@ -531,18 +668,17 @@ class AuthenticationRouteTests(unittest.TestCase):
             b"</nav>", 1
         )[0]
         for label in (
-            b"Hire Workers",
-            b"Post a Job",
-            b"My Posted Jobs",
-            b"Manage Applications",
+            b"Dashboard",
+            b"My job posts",
+            b"Applications",
+            b"Post a job",
+            b"My profile",
         ):
             self.assertIn(label, navigation)
         for label in (
-            b"Find Local Jobs",
-            b"My Applications",
-            b"My Profile",
-            b"My Work History",
-            b"My earnings",
+            b"Find jobs",
+            b"Hired jobs",
+            b"Earnings",
         ):
             self.assertNotIn(label, navigation)
 

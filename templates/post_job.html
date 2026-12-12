@@ -2,6 +2,7 @@
 
 {% block title %}{% if editing %}Edit job{% else %}Post a job{% endif %} | WorkConnect{% endblock %}
 {% block description %}{% if editing %}Update your local job post.{% else %}Create a local job post on WorkConnect.{% endif %}{% endblock %}
+{% block body_class %}job-posting-page{% endblock %}
 
 {% block content %}
   <section class="section employer-form-section">
@@ -123,36 +124,6 @@
             </div>
 
             <div class="auth-field">
-              <label for="job-latitude">Latitude <span class="optional-label">(optional)</span></label>
-              <input
-                id="job-latitude"
-                name="latitude"
-                type="number"
-                value="{{ form_data.latitude|default('') if form_data else '' }}"
-                min="-90"
-                max="90"
-                step="any"
-                inputmode="decimal"
-                aria-describedby="job-coordinates-help">
-            </div>
-
-            <div class="auth-field">
-              <label for="job-longitude">Longitude <span class="optional-label">(optional)</span></label>
-              <input
-                id="job-longitude"
-                name="longitude"
-                type="number"
-                value="{{ form_data.longitude|default('') if form_data else '' }}"
-                min="-180"
-                max="180"
-                step="any"
-                inputmode="decimal"
-                aria-describedby="job-coordinates-help">
-            </div>
-
-            <p class="field-help employer-location-help" id="job-coordinates-help">Enter both coordinates together to show an accurate map and enable travel estimates.</p>
-
-            <div class="auth-field">
               <label for="application-deadline">Application deadline</label>
               <input
                 id="application-deadline"
@@ -162,6 +133,39 @@
                 required>
             </div>
           </div>
+
+          <details class="optional-map-details">
+            <summary>Add optional map coordinates</summary>
+            <p class="field-help" id="job-coordinates-help">Only add these if you know the location’s coordinates. They help show a map and estimate travel time.</p>
+            <div class="employer-form-grid">
+              <div class="auth-field">
+                <label for="job-latitude">Map latitude</label>
+                <input
+                  id="job-latitude"
+                  name="latitude"
+                  type="number"
+                  value="{{ form_data.latitude|default('') if form_data else '' }}"
+                  min="-90"
+                  max="90"
+                  step="any"
+                  inputmode="decimal"
+                  aria-describedby="job-coordinates-help">
+              </div>
+              <div class="auth-field">
+                <label for="job-longitude">Map longitude</label>
+                <input
+                  id="job-longitude"
+                  name="longitude"
+                  type="number"
+                  value="{{ form_data.longitude|default('') if form_data else '' }}"
+                  min="-180"
+                  max="180"
+                  step="any"
+                  inputmode="decimal"
+                  aria-describedby="job-coordinates-help">
+              </div>
+            </div>
+          </details>
 
           <div class="employer-form-actions">
             <button class="button button-primary auth-submit" type="submit">{% if editing %}Save changes{% else %}Publish job{% endif %}</button>

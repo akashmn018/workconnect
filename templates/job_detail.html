@@ -2,6 +2,7 @@
 
 {% block title %}{{ job.title }} | WorkConnect{% endblock %}
 {% block description %}Job details for {{ job.title }} at {{ job.employer }}.{% endblock %}
+{% block body_class %}job-detail-page{% endblock %}
 
 {% block content %}
   <section class="section detail-section">
@@ -52,7 +53,7 @@
               {% else %}
                 <form action="{{ url_for('apply_to_job', job_id=job.id) }}" method="post">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button class="button button-primary apply-button" type="submit">Apply</button>
+                  <button class="button button-primary apply-button" type="submit">Send application</button>
                 </form>
               {% endif %}
             {% elif session.get('user_id') %}

@@ -2,6 +2,7 @@
 
 {% block title %}Employer dashboard | WorkConnect{% endblock %}
 {% block description %}Manage your active job posts and review applicant counts.{% endblock %}
+{% block body_class %}employer-dashboard-page{% endblock %}
 
 {% block content %}
   <section class="page-intro dashboard-intro">
@@ -12,6 +13,10 @@
       <a class="text-link" href="{{ url_for('employer_profile') }}">Edit employer profile <span aria-hidden="true">→</span></a>
     </div>
   </section>
+
+  <div class="container notification-settings-container">
+    {% include "notification_settings.html" %}
+  </div>
 
   <section class="section dashboard-section">
     <div class="container employer-dashboard">
@@ -186,13 +191,14 @@
         </div>
       {% endif %}
 
-      <section class="completed-work-history" aria-labelledby="completed-work-heading">
-        <div class="dashboard-section-heading">
+      <details class="completed-work-history">
+        <summary class="dashboard-section-heading">
           <div>
             <p class="eyebrow">Work records</p>
             <h2 id="completed-work-heading">Completed work history</h2>
           </div>
-        </div>
+          <span>{{ completed_work_history|length }} record{% if completed_work_history|length != 1 %}s{% endif %}</span>
+        </summary>
         {% if completed_work_history %}
           <ul class="completed-work-list">
             {% for completed_work in completed_work_history %}
@@ -303,7 +309,7 @@
         {% else %}
           <p class="completed-work-empty">Employer-verified work completion records will appear here for future reference.</p>
         {% endif %}
-      </section>
+      </details>
     </div>
   </section>
   {% if razorpay_enabled and completed_work_history %}

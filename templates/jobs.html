@@ -54,7 +54,7 @@
           </div>
         </div>
         <div class="filter-field">
-          <label for="job-category">Worker category</label>
+          <label for="job-category">Job category</label>
           <select id="job-category" name="category">
             <option value="">All categories</option>
             {% for category in categories|default([]) %}
@@ -117,7 +117,7 @@
                   <p><span>Location</span>{{ job.location }}</p>
                 </div>
               </div>
-              <a class="button button-primary listing-link" href="{{ url_for('job_detail', job_id=job.id) }}" aria-label="Apply now: {{ job.title }}">Apply Now <span aria-hidden="true">→</span></a>
+              <a class="button button-primary listing-link" href="{{ url_for('job_detail', job_id=job.id) }}" aria-label="View job details and apply: {{ job.title }}">View job &amp; apply <span aria-hidden="true">→</span></a>
             </article>
           {% endfor %}
         </div>

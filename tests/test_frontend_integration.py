@@ -20,10 +20,13 @@ class FrontendIntegrationTests(unittest.TestCase):
         self.assertIn(b"Hire Talent.", response.data)
         self.assertIn(b"Build Your Future.", response.data)
         self.assertIn(b"reliable local services.", response.data)
-        self.assertIn(b"Find Jobs", response.data)
-        self.assertIn(b"Hire Workers", response.data)
-        self.assertIn(b">Login</a>", response.data)
-        self.assertIn(b">Register</a>", response.data)
+        self.assertIn(b"Browse local jobs", response.data)
+        self.assertIn(b"What brings you to WorkConnect?", response.data)
+        self.assertIn(b"Create an employer account", response.data)
+        self.assertNotIn(b"Sample listing", response.data)
+        self.assertNotIn(b"Sample local jobs", response.data)
+        self.assertIn(b">Log in</a>", response.data)
+        self.assertIn(b">Create account</a>", response.data)
         self.assertIn(b"class=\"worker-illustration\"", response.data)
 
         stylesheet = self.client.get("/static/css/style.css")
@@ -36,3 +39,45 @@ class FrontendIntegrationTests(unittest.TestCase):
         finally:
             stylesheet.close()
             script.close()
+
+    def test_registration_links_preselect_the_account_role(self):
+        for account_type in ("worker", "employer"):
+            with self.subTest(account_type=account_type):
+                response = self.client.get(
+                    "/register",
+                    query_string={"account_type": account_type},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(
+                    f'value="{account_type}" selected'.encode(),
+                    response.data,
+                )
+
+    def test_web_app_manifest_and_root_scoped_service_worker_are_available(self):
+        responses = []
+        try:
+            manifest_response = self.client.get("/static/manifest.webmanifest")
+            responses.append(manifest_response)
+            self.assertEqual(manifest_response.status_code, 200)
+            manifest = manifest_response.get_json()
+            self.assertEqual(manifest["display"], "standalone")
+            self.assertEqual(manifest["scope"], "/")
+            self.assertEqual(
+                manifest["icons"][0]["src"],
+                "/static/images/workconnect-icon-192.png",
+            )
+
+            service_worker = self.client.get("/service-worker.js")
+            responses.append(service_worker)
+            self.assertEqual(service_worker.status_code, 200)
+            self.assertIn("push", service_worker.get_data(as_text=True))
+            self.assertIn("notificationclick", service_worker.get_data(as_text=True))
+            self.assertEqual(service_worker.headers["Service-Worker-Allowed"], "/")
+            self.assertEqual(service_worker.headers["Cache-Control"], "no-cache")
+
+            icon = self.client.get("/static/images/workconnect-icon-192.png")
+            responses.append(icon)
+            self.assertEqual(icon.status_code, 200)
+        finally:
+            for response in responses:
+                response.close()

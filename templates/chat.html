@@ -2,6 +2,7 @@
 
 {% block title %}Chat with {{ chat.chat_partner }} | WorkConnect{% endblock %}
 {% block description %}Private chat for hired job {{ chat.title }} on WorkConnect.{% endblock %}
+{% block body_class %}chat-page{% endblock %}
 
 {% block content %}
   <section class="page-intro dashboard-intro">
@@ -37,6 +38,7 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <label for="chat-message">Your message</label>
           <textarea id="chat-message" name="body" rows="3" maxlength="4000" required></textarea>
+          <small class="field-help">Press Enter to send. Use Shift+Enter for a new line.</small>
           <div class="chat-compose-footer">
             <p data-chat-feedback role="status" aria-live="polite"></p>
             <button class="button button-primary" type="submit">Send message</button>

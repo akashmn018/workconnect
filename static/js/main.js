@@ -1,6 +1,23 @@
 const workerPhotoField = document.querySelector("[data-worker-photo-field]");
 const accountTypeSelect = document.querySelector("#account-type");
 
+document.querySelectorAll("[data-phone-verification-form]").forEach((form) => {
+  form.addEventListener("submit", () => {
+    const submitButton = form.querySelector("[data-phone-verification-submit]");
+    const loadingStatus = form.querySelector("[data-phone-verification-loading]");
+    if (!submitButton || !loadingStatus) {
+      return;
+    }
+
+    submitButton.disabled = true;
+    form.setAttribute("aria-busy", "true");
+    loadingStatus.hidden = false;
+    loadingStatus.textContent = form.dataset.phoneVerificationForm === "send"
+      ? "Sending verification code..."
+      : "Verifying phone number...";
+  });
+});
+
 if (workerPhotoField && accountTypeSelect) {
   const photoInput = workerPhotoField.querySelector("[data-profile-photo-input]");
   const feedback = workerPhotoField.querySelector("[data-profile-photo-feedback]");
@@ -268,6 +285,11 @@ if (chatRoom) {
     if (compareMessageIds(messageId, latestMessageId) > 0) {
       latestMessageId = messageId;
     }
+    const shouldStickToLatest =
+      messagesElement.scrollHeight -
+        messagesElement.scrollTop -
+        messagesElement.clientHeight <
+      80;
     const isOwnMessage = String(message.sender_id) === currentUserId;
     const article = document.createElement("article");
     article.className = isOwnMessage ? "chat-message chat-message-own" : "chat-message";
@@ -298,7 +320,9 @@ if (chatRoom) {
     } else {
       messagesElement.append(article);
     }
-    messagesElement.scrollTop = messagesElement.scrollHeight;
+    if (shouldStickToLatest) {
+      messagesElement.scrollTop = messagesElement.scrollHeight;
+    }
   };
 
   const pollMessages = async () => {
@@ -363,6 +387,13 @@ if (chatRoom) {
     } finally {
       submitButton.disabled = false;
       messageInput.focus();
+    }
+  });
+
+  messageInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      chatForm.requestSubmit();
     }
   });
 
@@ -769,3 +800,291 @@ razorpayOrderForms.forEach((form) => {
     }
   });
 });
+
+const notificationBell = document.querySelector("[data-notification-bell]");
+
+if (notificationBell) {
+  const notificationCount = notificationBell.querySelector(
+    "[data-notification-count]"
+  );
+  const updateNotificationCount = async () => {
+    try {
+      const response = await fetch(notificationBell.dataset.countUrl, {
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const result = await response.json();
+      if (!response.ok || !Number.isSafeInteger(result.unread_count)) {
+        throw new Error(result.error || "Notification count is unavailable.");
+      }
+
+      const unreadCount = Math.max(0, result.unread_count);
+      notificationCount.textContent = unreadCount > 99
+        ? "99+"
+        : String(unreadCount);
+      notificationCount.hidden = unreadCount === 0;
+      notificationBell.setAttribute(
+        "aria-label",
+        unreadCount
+          ? `Notifications, ${unreadCount} unread`
+          : "Notifications"
+      );
+      notificationBell.dataset.state = "ready";
+    } catch (error) {
+      notificationBell.dataset.state = "error";
+      notificationBell.setAttribute(
+        "aria-label",
+        "Notifications, unread count unavailable"
+      );
+      console.error("Could not load the WorkConnect notification count.", error);
+    }
+  };
+
+  updateNotificationCount();
+  window.setInterval(updateNotificationCount, 60000);
+  window.addEventListener("focus", updateNotificationCount);
+}
+
+const pushNotificationPanel = document.querySelector(
+  "[data-push-notification-panel]"
+);
+
+if (pushNotificationPanel) {
+  const status = pushNotificationPanel.querySelector(
+    "[data-push-notification-status]"
+  );
+  const enableButton = pushNotificationPanel.querySelector("[data-enable-push]");
+  const disableButton = pushNotificationPanel.querySelector("[data-disable-push]");
+  let pushConfig = null;
+
+  const setPushStatus = (message, state) => {
+    status.textContent = message;
+    status.dataset.state = state;
+  };
+  const showSubscribedState = (subscribed) => {
+    enableButton.hidden = subscribed;
+    disableButton.hidden = !subscribed;
+  };
+  const parseApiResponse = async (response, failureMessage) => {
+    const text = await response.text();
+    let result = {};
+    if (text) {
+      try {
+        result = JSON.parse(text);
+      } catch {
+        throw new Error(failureMessage);
+      }
+    }
+    if (!response.ok) {
+      throw new Error(result.error || failureMessage);
+    }
+    return result;
+  };
+  const registerPushWorker = async () => {
+    const registration = await navigator.serviceWorker.register(
+      "/service-worker.js"
+    );
+    await navigator.serviceWorker.ready;
+    return registration;
+  };
+  const savePushSubscription = async (subscription) => {
+    const response = await fetch(pushNotificationPanel.dataset.subscribeUrl, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "X-CSRF-Token": pushNotificationPanel.dataset.csrfToken,
+      },
+      credentials: "same-origin",
+      body: JSON.stringify(subscription.toJSON()),
+    });
+    await parseApiResponse(response, "WorkConnect could not save this device.");
+  };
+  const isIosDevice = () =>
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isInstalledApp = () =>
+    window.matchMedia("(display-mode: standalone)").matches ||
+    navigator.standalone === true;
+
+  const initializePushPanel = async () => {
+    const iosDevice = isIosDevice();
+    if (
+      iosDevice &&
+      !isInstalledApp()
+    ) {
+      setPushStatus(
+        "On iPhone or iPad, open WorkConnect in Safari, add it to your Home Screen, then enable notifications from the installed app.",
+        "unsupported"
+      );
+      return;
+    }
+    if (
+      !window.isSecureContext ||
+      !("serviceWorker" in navigator) ||
+      !("PushManager" in window) ||
+      !("Notification" in window)
+    ) {
+      setPushStatus(
+        "Browser push requires HTTPS and a browser with Web Push support. In-app notification history is still available.",
+        "unsupported"
+      );
+      return;
+    }
+
+    try {
+      const configResponse = await fetch(
+        pushNotificationPanel.dataset.configUrl,
+        {
+          headers: { Accept: "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+        }
+      );
+      pushConfig = await parseApiResponse(
+        configResponse,
+        "Push notification configuration could not be checked."
+      );
+      if (!pushConfig.configured) {
+        setPushStatus(
+          pushConfig.error ||
+            "Browser push is not configured on this server. In-app history remains available.",
+          "unavailable"
+        );
+        return;
+      }
+      if (Notification.permission === "denied") {
+        setPushStatus(
+          "Notifications are blocked in this browser. Allow them in site settings to enable push.",
+          "denied"
+        );
+        return;
+      }
+
+      enableButton.disabled = false;
+      if (Notification.permission === "granted") {
+        const registration = await registerPushWorker();
+        const subscription = await registration.pushManager.getSubscription();
+        if (subscription) {
+          await savePushSubscription(subscription);
+          showSubscribedState(true);
+          setPushStatus("Notifications are enabled on this device.", "enabled");
+          return;
+        }
+      }
+      setPushStatus(
+        "Choose Enable notifications to allow application updates on this device.",
+        "ready"
+      );
+    } catch (error) {
+      console.error("Could not initialize WorkConnect push notifications.", error);
+      setPushStatus(
+        error.message || "Push notification setup could not be checked.",
+        "error"
+      );
+    }
+  };
+
+  const applicationServerKey = (key) => {
+    const paddedKey = key.replace(/-/g, "+").replace(/_/g, "/");
+    const rawKey = atob(paddedKey + "=".repeat((4 - paddedKey.length % 4) % 4));
+    return Uint8Array.from(rawKey, (character) => character.charCodeAt(0));
+  };
+
+  enableButton.addEventListener("click", async () => {
+    enableButton.disabled = true;
+    try {
+      if (!pushConfig || !pushConfig.configured) {
+        throw new Error("Push notifications are not configured on this server.");
+      }
+
+      if (Notification.permission !== "granted") {
+        const permission = await Notification.requestPermission();
+        if (permission !== "granted") {
+          if (permission === "denied") {
+            setPushStatus(
+              "Permission was denied. Allow notifications in browser site settings before trying again.",
+              "denied"
+            );
+          } else {
+            setPushStatus(
+              "Permission was not granted. Choose Enable notifications to try again.",
+              "ready"
+            );
+          }
+          return;
+        }
+      }
+
+      setPushStatus("Registering this device for notifications...", "loading");
+      const registration = await registerPushWorker();
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: applicationServerKey(pushConfig.public_key),
+        });
+      }
+      await savePushSubscription(subscription);
+      showSubscribedState(true);
+      setPushStatus("Notifications are enabled on this device.", "enabled");
+    } catch (error) {
+      console.error("Could not enable WorkConnect push notifications.", error);
+      setPushStatus(
+        error.message || "Push notifications could not be enabled. Please try again.",
+        "error"
+      );
+    } finally {
+      enableButton.disabled = false;
+    }
+  });
+
+  disableButton.addEventListener("click", async () => {
+    disableButton.disabled = true;
+    try {
+      const registration = await registerPushWorker();
+      const subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        showSubscribedState(false);
+        setPushStatus("This device is not subscribed to push notifications.", "ready");
+        return;
+      }
+
+      const subscriptionInfo = subscription.toJSON();
+      await subscription.unsubscribe();
+      showSubscribedState(false);
+      enableButton.disabled = false;
+      const response = await fetch(
+        pushNotificationPanel.dataset.unsubscribeUrl,
+        {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            "X-CSRF-Token": pushNotificationPanel.dataset.csrfToken,
+          },
+          credentials: "same-origin",
+          body: JSON.stringify(subscriptionInfo),
+        }
+      );
+      await parseApiResponse(
+        response,
+        "This device is unsubscribed, but WorkConnect could not remove its server record."
+      );
+      showSubscribedState(false);
+      enableButton.disabled = false;
+      setPushStatus("Notifications are turned off on this device.", "ready");
+    } catch (error) {
+      console.error("Could not disable WorkConnect push notifications.", error);
+      setPushStatus(
+        error.message || "Notifications could not be turned off on this device.",
+        "error"
+      );
+    } finally {
+      disableButton.disabled = false;
+    }
+  });
+
+  initializePushPanel();
+}

@@ -1,0 +1,24 @@
+{
+  "name": "WorkConnect",
+  "short_name": "WorkConnect",
+  "description": "Local work and local talent, connected.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#071323",
+  "theme_color": "#071323",
+  "icons": [
+    {
+      "src": "/static/images/workconnect-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/images/workconnect-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

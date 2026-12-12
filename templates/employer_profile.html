@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}Edit employer profile | WorkConnect{% endblock %}
+{% block body_class %}employer-profile-page{% endblock %}
 {% block description %}Update your employer contact and organization profile.{% endblock %}
 
 {% block content %}
@@ -37,6 +38,7 @@
 
           <form
             class="auth-form phone-verification-form"
+            data-phone-verification-form="send"
             action="{{ url_for('send_employer_phone_verification') }}"
             method="post">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -53,12 +55,14 @@
                 required>
               <small>Use international format, including the leading + and country code.</small>
             </div>
-            <button class="button button-secondary auth-submit" type="submit">Send verification code</button>
+            <button class="button button-secondary auth-submit phone-verification-submit" data-phone-verification-submit type="submit">Send verification code</button>
+            <p class="phone-verification-loading" data-phone-verification-loading role="status" aria-live="polite" hidden></p>
           </form>
 
           {% if employer.phone_number and not employer.phone_verified_at %}
             <form
               class="auth-form phone-verification-form"
+              data-phone-verification-form="verify"
               action="{{ url_for('verify_employer_phone') }}"
               method="post">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -74,7 +78,8 @@
                   maxlength="10"
                   required>
               </div>
-              <button class="button button-primary auth-submit" type="submit">Verify phone number</button>
+              <button class="button button-primary auth-submit phone-verification-submit" data-phone-verification-submit type="submit">Verify phone number</button>
+              <p class="phone-verification-loading" data-phone-verification-loading role="status" aria-live="polite" hidden></p>
             </form>
           {% endif %}
         </section>
