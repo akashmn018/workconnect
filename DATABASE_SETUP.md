@@ -247,27 +247,19 @@ as serverless deployments) with:
 source backend/migrations/016_worker_profile_photos_storage.sql
 ```
 
-For per-user application notifications and browser push subscriptions, apply
-migration 017 after migration 016:
+For per-user in-app application notifications, apply migration 017 after
+migration 016:
 
 ```text
 source backend/migrations/017_web_push_notifications.sql
 ```
 
-New databases created from `backend/schema.sql` already include these tables.
-Install dependencies from `requirements.txt`, then generate one stable VAPID
-key pair with `python -m backend.generate_vapid_keys`. Set the printed
-`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` in the local
-`.env` or deployment secret store. Replace the subject placeholder with a
-monitored `mailto:` address. Keep the private key secret and stable; rotating
-it invalidates existing browser subscriptions.
-
-Push subscription management requires an HTTPS origin (localhost is allowed
-for development). Set `SESSION_COOKIE_SECURE=true` in production. Android
-Chrome/Firefox and compatible browsers can subscribe from the dashboard. On
-iPhone or iPad, use iOS/iPadOS 16.4 or newer, open WorkConnect in Safari, add it
-to the Home Screen, and enable notifications from the installed app. In-app
-notification history remains available when push is unsupported or disabled.
+New databases created from `backend/schema.sql` already include the in-app
+notification table. Migration 017 also creates the legacy
+`push_subscriptions` table; WorkConnect no longer reads or writes that table,
+and the migration is retained without dropping existing subscription records.
+No VAPID keys or browser notification permissions are needed. In-app
+notification history and unread counts remain available to signed-in users.
 
 To populate fictional sample records for a local check, run this at the MySQL
 prompt after the schema:

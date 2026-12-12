@@ -3,7 +3,6 @@ from pathlib import Path
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 import base64
-import binascii
 import hashlib
 import hmac
 import io
@@ -24,7 +23,6 @@ from urllib.request import Request, urlopen
 import click
 import mysql.connector
 import qrcode
-from cryptography.hazmat.primitives import serialization
 from flask import (
     Flask,
     abort,
@@ -40,8 +38,6 @@ from flask import (
     url_for,
 )
 from PIL import Image, ImageOps, UnidentifiedImageError
-from py_vapid import Vapid, VapidException
-from pywebpush import WebPushException, webpush
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import check_password_hash, generate_password_hash
 from dotenv import load_dotenv
@@ -104,12 +100,6 @@ PHONE_VERIFICATION_CONFIGURATION_MESSAGE = (
     "Phone verification is not configured correctly. Set valid Twilio Verify "
     "values for TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and "
     "TWILIO_VERIFY_SERVICE_SID in the server environment, then restart WorkConnect."
-)
-PUSH_ENDPOINT_HOSTS = (
-    "fcm.googleapis.com",
-    "push.services.mozilla.com",
-    "push.apple.com",
-    "notify.windows.com",
 )
 APPLICATION_STATUSES = ("pending", "shortlisted", "rejected", "hired")
 APPLICATION_STATUS_LABELS = {
@@ -216,10 +206,6 @@ class RazorpayServiceError(RuntimeError):
     """Raised when Razorpay cannot verify or create a payment."""
 
 
-class WebPushConfigurationError(RuntimeError):
-    """Raised when Web Push VAPID settings are incomplete or invalid."""
-
-
 def _razorpay_settings():
     key_id = os.environ.get("RAZORPAY_KEY_ID", "").strip()
     key_secret = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
@@ -230,90 +216,6 @@ def _razorpay_settings():
     return key_id, key_secret
 
 
-def _web_push_settings():
-    public_key = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
-    private_key = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
-    subject = os.environ.get("VAPID_SUBJECT", "").strip()
-    values = (public_key, private_key, subject)
-    if not any(values):
-        return None
-    if not all(values):
-        raise WebPushConfigurationError(
-            "Set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT."
-        )
-    if not re.fullmatch(r"mailto:[^\s@]+@[^\s@]+\.[^\s@]+", subject):
-        raise WebPushConfigurationError(
-            "VAPID_SUBJECT must be a mailto: address monitored by your team."
-        )
-    try:
-        vapid = Vapid.from_string(private_key)
-        derived_public_key = base64.urlsafe_b64encode(
-            vapid.public_key.public_bytes(
-                serialization.Encoding.X962,
-                serialization.PublicFormat.UncompressedPoint,
-            )
-        ).rstrip(b"=").decode("ascii")
-    except (VapidException, ValueError, TypeError, binascii.Error):
-        raise WebPushConfigurationError(
-            "VAPID_PRIVATE_KEY is not a valid Web Push private key."
-        ) from None
-    if not hmac.compare_digest(public_key, derived_public_key):
-        raise WebPushConfigurationError(
-            "VAPID_PUBLIC_KEY does not match VAPID_PRIVATE_KEY."
-        )
-    return public_key, private_key, subject
-
-
-def _validated_push_subscription(data):
-    if not isinstance(data, dict):
-        return None
-    endpoint = data.get("endpoint")
-    keys = data.get("keys")
-    if (
-        not isinstance(endpoint, str)
-        or len(endpoint) > 2048
-        or not isinstance(keys, dict)
-    ):
-        return None
-    try:
-        parsed_endpoint = urlsplit(endpoint)
-        port = parsed_endpoint.port
-    except ValueError:
-        return None
-    hostname = (parsed_endpoint.hostname or "").lower()
-    if (
-        parsed_endpoint.scheme != "https"
-        or parsed_endpoint.username is not None
-        or parsed_endpoint.password is not None
-        or port not in {None, 443}
-        or not any(
-            hostname == allowed_host or hostname.endswith("." + allowed_host)
-            for allowed_host in PUSH_ENDPOINT_HOSTS
-        )
-    ):
-        return None
-
-    p256dh = keys.get("p256dh")
-    auth = keys.get("auth")
-    if (
-        not isinstance(p256dh, str)
-        or not isinstance(auth, str)
-        or not re.fullmatch(r"[A-Za-z0-9_-]+", p256dh)
-        or not re.fullmatch(r"[A-Za-z0-9_-]+", auth)
-    ):
-        return None
-    try:
-        public_key_bytes = base64.urlsafe_b64decode(
-            p256dh + "=" * (-len(p256dh) % 4)
-        )
-        auth_bytes = base64.urlsafe_b64decode(auth + "=" * (-len(auth) % 4))
-    except (ValueError, binascii.Error):
-        return None
-    if len(public_key_bytes) != 65 or public_key_bytes[0] != 4 or len(auth_bytes) != 16:
-        return None
-    return endpoint, p256dh, auth
-
-
 def _insert_application_notification(
     cursor,
     user_id: int,
@@ -321,7 +223,7 @@ def _insert_application_notification(
     notification_type: str,
     title: str,
     body: str,
-) -> int:
+) -> None:
     cursor.execute(
         """
         INSERT INTO notifications (
@@ -331,115 +233,6 @@ def _insert_application_notification(
         """,
         (user_id, application_id, notification_type, title, body),
     )
-    return cursor.lastrowid
-
-
-def _send_push_notification(
-    user_id: int,
-    notification_id: int,
-    title: str,
-    body: str,
-) -> None:
-    try:
-        settings = _web_push_settings()
-    except WebPushConfigurationError:
-        current_app.logger.error(
-            "Web Push was not delivered because VAPID settings are invalid."
-        )
-        return
-    if settings is None:
-        current_app.logger.warning(
-            "Web Push was not delivered because VAPID settings are missing."
-        )
-        return
-
-    _, private_key, subject = settings
-    connection = get_db_connection()
-    cursor = connection.cursor(dictionary=True)
-    try:
-        cursor.execute(
-            """
-            SELECT subscription_id, endpoint, p256dh, auth
-            FROM push_subscriptions
-            WHERE user_id = %s
-            """,
-            (user_id,),
-        )
-        subscriptions = cursor.fetchall()
-    except mysql.connector.Error:
-        _rollback(connection)
-        current_app.logger.error("Web Push subscriptions could not be loaded.")
-        return
-    finally:
-        _close_cursor(cursor)
-
-    payload = json.dumps(
-        {
-            "title": title,
-            "body": body,
-            "url": url_for("open_notification", notification_id=notification_id),
-            "tag": f"workconnect-notification-{notification_id}",
-        }
-    )
-    expired_ids = []
-    for subscription in subscriptions:
-        try:
-            webpush(
-                subscription_info={
-                    "endpoint": subscription["endpoint"],
-                    "keys": {
-                        "p256dh": subscription["p256dh"],
-                        "auth": subscription["auth"],
-                    },
-                },
-                data=payload,
-                vapid_private_key=private_key,
-                vapid_claims={"sub": subject},
-                ttl=3600,
-                timeout=5,
-            )
-        except WebPushException as error:
-            status_code = getattr(
-                getattr(error, "response", None), "status_code", None
-            )
-            if status_code in {404, 410}:
-                expired_ids.append(subscription["subscription_id"])
-                current_app.logger.info(
-                    "Removed expired Web Push subscription %s for user %s.",
-                    subscription["subscription_id"],
-                    user_id,
-                )
-            else:
-                current_app.logger.warning(
-                    "Web Push delivery failed for subscription %s (HTTP %s).",
-                    subscription["subscription_id"],
-                    status_code or "unknown",
-                )
-        except OSError:
-            current_app.logger.warning(
-                "Web Push delivery failed for subscription %s due to a network error.",
-                subscription["subscription_id"],
-            )
-
-    if not expired_ids:
-        return
-
-    cursor = connection.cursor()
-    try:
-        for subscription_id in expired_ids:
-            cursor.execute(
-                """
-                DELETE FROM push_subscriptions
-                WHERE subscription_id = %s AND user_id = %s
-                """,
-                (subscription_id, user_id),
-            )
-        connection.commit()
-    except mysql.connector.Error:
-        _rollback(connection)
-        current_app.logger.error("Expired Web Push subscriptions could not be removed.")
-    finally:
-        _close_cursor(cursor)
 
 
 def _razorpay_webhook_secret():
@@ -2097,7 +1890,6 @@ def apply_to_job(job_id: int):
     user_id = session["user_id"]
     connection = get_db_connection()
     cursor = connection.cursor()
-    push_notification = None
     try:
         cursor.execute(
             """
@@ -2137,7 +1929,7 @@ def apply_to_job(job_id: int):
             )
         title = "New job application"
         body = f"{application['worker_name']} applied for {application['job_title']}."
-        notification_id = _insert_application_notification(
+        _insert_application_notification(
             cursor,
             application["employer_user_id"],
             application["application_id"],
@@ -2146,12 +1938,6 @@ def apply_to_job(job_id: int):
             body,
         )
         connection.commit()
-        push_notification = (
-            application["employer_user_id"],
-            notification_id,
-            title,
-            body,
-        )
     except mysql.connector.IntegrityError as error:
         _rollback(connection)
         if error.errno == 1062:
@@ -2170,8 +1956,6 @@ def apply_to_job(job_id: int):
     finally:
         _close_cursor(cursor)
 
-    if push_notification is not None:
-        _send_push_notification(*push_notification)
     flash("Your application has been submitted.", "success")
     return redirect(url_for("worker_dashboard"))
 
@@ -2401,126 +2185,6 @@ def _notification_api_auth_error():
     return None
 
 
-@app.get("/notifications/push/config")
-def push_notification_config():
-    auth_error = _notification_api_auth_error()
-    if auth_error is not None:
-        return auth_error
-
-    try:
-        settings = _web_push_settings()
-    except WebPushConfigurationError as error:
-        current_app.logger.error("Web Push configuration is invalid.")
-        response = jsonify(configured=False, error=str(error))
-        response.status_code = 503
-    else:
-        if settings is None:
-            response = jsonify(
-                configured=False,
-                error=(
-                    "Browser push is not configured. Set VAPID_PUBLIC_KEY, "
-                    "VAPID_PRIVATE_KEY, and VAPID_SUBJECT on the server."
-                ),
-            )
-        else:
-            response = jsonify(configured=True, public_key=settings[0])
-    response.headers["Cache-Control"] = "no-store"
-    return response
-
-
-@app.post("/notifications/push/subscribe")
-def save_push_subscription():
-    auth_error = _notification_api_auth_error()
-    if auth_error is not None:
-        return auth_error
-    if not _valid_csrf_token():
-        return jsonify(error="Your form session expired. Reload and try again."), 400
-    subscription = _validated_push_subscription(request.get_json(silent=True))
-    if subscription is None:
-        return jsonify(error="The browser returned an invalid push subscription."), 400
-    try:
-        settings = _web_push_settings()
-    except WebPushConfigurationError as error:
-        current_app.logger.error("Web Push configuration is invalid.")
-        return jsonify(error=str(error)), 503
-    if settings is None:
-        return jsonify(
-            error=(
-                "Browser push is not configured. Set VAPID_PUBLIC_KEY, "
-                "VAPID_PRIVATE_KEY, and VAPID_SUBJECT on the server."
-            )
-        ), 503
-
-    endpoint, p256dh, auth = subscription
-    endpoint_hash = hashlib.sha256(endpoint.encode("utf-8")).digest()
-    connection = get_db_connection()
-    cursor = connection.cursor()
-    try:
-        cursor.execute(
-            """
-            INSERT INTO push_subscriptions (
-                user_id, endpoint_hash, endpoint, p256dh, auth
-            )
-            VALUES (%s, %s, %s, %s, %s)
-            ON DUPLICATE KEY UPDATE
-                user_id = VALUES(user_id),
-                endpoint = VALUES(endpoint),
-                p256dh = VALUES(p256dh),
-                auth = VALUES(auth),
-                updated_at = CURRENT_TIMESTAMP
-            """,
-            (session["user_id"], endpoint_hash, endpoint, p256dh, auth),
-        )
-        connection.commit()
-    except mysql.connector.Error:
-        _rollback(connection)
-        current_app.logger.error("WorkConnect could not save a push subscription.")
-        return jsonify(error="WorkConnect could not save this device subscription."), 500
-    finally:
-        _close_cursor(cursor)
-
-    return jsonify(saved=True)
-
-
-@app.post("/notifications/push/unsubscribe")
-def delete_push_subscription():
-    auth_error = _notification_api_auth_error()
-    if auth_error is not None:
-        return auth_error
-    if not _valid_csrf_token():
-        return jsonify(error="Your form session expired. Reload and try again."), 400
-
-    data = request.get_json(silent=True)
-    endpoint = data.get("endpoint") if isinstance(data, dict) else None
-    if (
-        not isinstance(endpoint, str)
-        or len(endpoint) > 2048
-        or _validated_push_subscription(data) is None
-    ):
-        return jsonify(error="The browser returned an invalid push subscription."), 400
-
-    endpoint_hash = hashlib.sha256(endpoint.encode("utf-8")).digest()
-    connection = get_db_connection()
-    cursor = connection.cursor()
-    try:
-        cursor.execute(
-            """
-            DELETE FROM push_subscriptions
-            WHERE user_id = %s AND endpoint_hash = %s
-            """,
-            (session["user_id"], endpoint_hash),
-        )
-        connection.commit()
-    except mysql.connector.Error:
-        _rollback(connection)
-        current_app.logger.error("WorkConnect could not remove a push subscription.")
-        return jsonify(error="WorkConnect could not remove this device subscription."), 500
-    finally:
-        _close_cursor(cursor)
-
-    return jsonify(removed=True)
-
-
 @app.get("/notifications/unread-count")
 def unread_notification_count():
     auth_error = _notification_api_auth_error()
@@ -2676,19 +2340,6 @@ def open_notification(notification_id: int):
         _close_cursor(cursor)
 
     return redirect(target)
-
-
-@app.get("/service-worker.js")
-def service_worker():
-    response = current_app.make_response(
-        send_file(
-            PROJECT_ROOT / "static" / "service-worker.js",
-            mimetype="application/javascript",
-        )
-    )
-    response.headers["Service-Worker-Allowed"] = "/"
-    response.headers["Cache-Control"] = "no-cache"
-    return response
 
 
 @app.get("/worker/dashboard")
@@ -3430,7 +3081,6 @@ def update_application_status(job_id: int, application_id: int):
 
     connection = get_db_connection()
     cursor = connection.cursor(dictionary=True)
-    push_notification = None
     try:
         cursor.execute(
             """
@@ -3562,17 +3212,11 @@ def update_application_status(job_id: int, application_id: int):
                 f"Your application for {previous_application['job_title']} "
                 f"is now {status_label.lower()}."
             )
-            notification_id = _insert_application_notification(
+            _insert_application_notification(
                 cursor,
                 previous_application["worker_user_id"],
                 application_id,
                 "application_status_changed",
-                title,
-                body,
-            )
-            push_notification = (
-                previous_application["worker_user_id"],
-                notification_id,
                 title,
                 body,
             )
@@ -3586,8 +3230,6 @@ def update_application_status(job_id: int, application_id: int):
     finally:
         _close_cursor(cursor)
 
-    if push_notification is not None:
-        _send_push_notification(*push_notification)
     flash("Application status updated.", "success")
     return redirect(url_for("job_applicants", job_id=job_id))
 

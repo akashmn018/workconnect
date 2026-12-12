@@ -53,7 +53,7 @@ class FrontendIntegrationTests(unittest.TestCase):
                     response.data,
                 )
 
-    def test_web_app_manifest_and_root_scoped_service_worker_are_available(self):
+    def test_web_app_manifest_is_available_and_legacy_service_worker_is_removed(self):
         responses = []
         try:
             manifest_response = self.client.get("/static/manifest.webmanifest")
@@ -67,13 +67,7 @@ class FrontendIntegrationTests(unittest.TestCase):
                 "/static/images/workconnect-icon-192.png",
             )
 
-            service_worker = self.client.get("/service-worker.js")
-            responses.append(service_worker)
-            self.assertEqual(service_worker.status_code, 200)
-            self.assertIn("push", service_worker.get_data(as_text=True))
-            self.assertIn("notificationclick", service_worker.get_data(as_text=True))
-            self.assertEqual(service_worker.headers["Service-Worker-Allowed"], "/")
-            self.assertEqual(service_worker.headers["Cache-Control"], "no-cache")
+            self.assertEqual(self.client.get("/service-worker.js").status_code, 404)
 
             icon = self.client.get("/static/images/workconnect-icon-192.png")
             responses.append(icon)
@@ -81,3 +75,14 @@ class FrontendIntegrationTests(unittest.TestCase):
         finally:
             for response in responses:
                 response.close()
+
+    def test_frontend_disables_existing_push_subscriptions(self):
+        response = self.client.get("/static/js/main.js")
+        try:
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(b"unregisterLegacyPushWorker", response.data)
+            self.assertIn(b"subscription.unsubscribe()", response.data)
+            self.assertNotIn(b"Notification.requestPermission", response.data)
+            self.assertNotIn(b"PushManager", response.data)
+        finally:
+            response.close()

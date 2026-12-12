@@ -83,8 +83,6 @@ class ApplicationRouteTests(unittest.TestCase):
         )
 
         with patch.object(
-            workconnect, "_send_push_notification"
-        ) as send_push, patch.object(
             workconnect, "get_db_connection", return_value=connection
         ):
             response = self.client.post(
@@ -110,9 +108,6 @@ class ApplicationRouteTests(unittest.TestCase):
                 "New job application",
                 "Asha Kumar applied for Painter.",
             ),
-        )
-        send_push.assert_called_once_with(
-            20, 41, "New job application", "Asha Kumar applied for Painter."
         )
         self.assertEqual(connection.commits, 1)
 
@@ -2049,8 +2044,6 @@ class ApplicationRouteTests(unittest.TestCase):
             rowcounts=[1],
         )
         with patch.object(
-            workconnect, "_send_push_notification"
-        ) as send_push, patch.object(
             workconnect, "get_db_connection", return_value=connection
         ):
             response = self.client.post(
@@ -2084,12 +2077,6 @@ class ApplicationRouteTests(unittest.TestCase):
                 "Your application for Painter is now shortlisted.",
             ),
         )
-        send_push.assert_called_once_with(
-            12,
-            41,
-            "Application status updated",
-            "Your application for Painter is now shortlisted.",
-        )
         self.assertEqual(connection.commits, 1)
 
         with patch.object(workconnect, "get_db_connection") as get_connection:
@@ -2117,8 +2104,6 @@ class ApplicationRouteTests(unittest.TestCase):
             rowcounts=[1],
         )
         with patch.object(
-            workconnect, "_send_push_notification"
-        ) as send_push, patch.object(
             workconnect, "get_db_connection", return_value=connection
         ):
             hired = self.client.post(
@@ -2149,12 +2134,6 @@ class ApplicationRouteTests(unittest.TestCase):
         )
         self.assertEqual(arrival_code_insert[1][0], 31)
         self.assertEqual(len(arrival_code_insert[1][1]), 32)
-        send_push.assert_called_once_with(
-            12,
-            41,
-            "Application status updated",
-            "Your application for Painter is now hired.",
-        )
         self.assertEqual(connection.commits, 1)
 
         duplicate_connection = ApplicationConnection(
@@ -2205,8 +2184,6 @@ class ApplicationRouteTests(unittest.TestCase):
             rowcounts=[1],
         )
         with patch.object(
-            workconnect, "_send_push_notification"
-        ) as send_push, patch.object(
             workconnect, "get_db_connection", return_value=connection
         ):
             response = self.client.post(
@@ -2230,13 +2207,6 @@ class ApplicationRouteTests(unittest.TestCase):
             notification_insert[1][4],
             "Your application for Painter is now rejected.",
         )
-        send_push.assert_called_once_with(
-            12,
-            41,
-            "Application status updated",
-            "Your application for Painter is now rejected.",
-        )
-
     def test_status_update_returns_404_for_another_employers_application(self):
         self._set_session("employer", 20)
         connection = ApplicationConnection(results=[None], rowcounts=[0])
@@ -2302,8 +2272,6 @@ class ApplicationRouteTests(unittest.TestCase):
             rowcounts=[0],
         )
         with patch.object(
-            workconnect, "_send_push_notification"
-        ) as send_push, patch.object(
             workconnect, "get_db_connection", return_value=connection
         ):
             response = self.client.post(
@@ -2314,7 +2282,6 @@ class ApplicationRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(len(connection.statements), 5)
         self.assertEqual(connection.commits, 1)
-        send_push.assert_not_called()
 
 
 if __name__ == "__main__":

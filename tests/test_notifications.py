@@ -1,15 +1,10 @@
-import base64
-import json
 import os
 import unittest
 from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import mysql.connector
-from cryptography.hazmat.primitives import serialization
-from py_vapid import Vapid
-from pywebpush import WebPushException
 
 os.environ["FLASK_SECRET_KEY"] = "test-only-session-secret-0123456789"
 
@@ -61,55 +56,6 @@ class NotificationConnection:
         self.rollbacks += 1
 
 
-def _b64url(value):
-    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
-
-
-def _vapid_environment():
-    vapid = Vapid()
-    vapid.generate_keys()
-    private_key = vapid.private_key.private_bytes(
-        serialization.Encoding.DER,
-        serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    )
-    public_key = vapid.public_key.public_bytes(
-        serialization.Encoding.X962,
-        serialization.PublicFormat.UncompressedPoint,
-    )
-    return {
-        "VAPID_PUBLIC_KEY": _b64url(public_key),
-        "VAPID_PRIVATE_KEY": _b64url(private_key),
-        "VAPID_SUBJECT": "mailto:notifications@example.com",
-    }
-
-
-def _push_subscription():
-    public_key = Vapid()
-    public_key.generate_keys()
-    browser_key = public_key.public_key.public_bytes(
-        serialization.Encoding.X962,
-        serialization.PublicFormat.UncompressedPoint,
-    )
-    return {
-        "endpoint": "https://fcm.googleapis.com/fcm/send/browser-endpoint",
-        "keys": {
-            "p256dh": _b64url(browser_key),
-            "auth": _b64url(b"test-auth-secret"),
-        },
-    }
-
-
-def _stored_push_subscription(subscription_id):
-    subscription = _push_subscription()
-    return {
-        "subscription_id": subscription_id,
-        "endpoint": subscription["endpoint"],
-        "p256dh": subscription["keys"]["p256dh"],
-        "auth": subscription["keys"]["auth"],
-    }
-
-
 class NotificationRouteTests(unittest.TestCase):
     def setUp(self):
         workconnect.app.config.update(TESTING=True)
@@ -121,119 +67,17 @@ class NotificationRouteTests(unittest.TestCase):
             browser_session["account_type"] = role
             browser_session["_csrf_token"] = "test-csrf-token"
 
-    def test_push_config_reports_missing_keys_without_exposing_private_values(self):
-        self._set_session()
-        empty_values = {
-            "VAPID_PUBLIC_KEY": "",
-            "VAPID_PRIVATE_KEY": "",
-            "VAPID_SUBJECT": "",
-        }
-        with patch.dict(os.environ, empty_values):
-            response = self.client.get("/notifications/push/config")
+    def test_browser_push_endpoints_are_removed(self):
+        routes = (
+            ("get", "/notifications/push/config"),
+            ("post", "/notifications/push/subscribe"),
+            ("post", "/notifications/push/unsubscribe"),
+        )
+        for method, route in routes:
+            with self.subTest(route=route):
+                response = getattr(self.client, method)(route)
+                self.assertEqual(response.status_code, 404)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertFalse(response.get_json()["configured"])
-        self.assertIn("VAPID_PRIVATE_KEY", response.get_json()["error"])
-        self.assertEqual(response.headers["Cache-Control"], "no-store")
-
-    def test_push_config_exposes_only_the_matching_public_key(self):
-        self._set_session()
-        settings = _vapid_environment()
-        with patch.dict(os.environ, settings):
-            response = self.client.get("/notifications/push/config")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.get_json()["configured"])
-        self.assertEqual(response.get_json()["public_key"], settings["VAPID_PUBLIC_KEY"])
-        self.assertNotIn(settings["VAPID_PRIVATE_KEY"], response.get_data(as_text=True))
-
-    def test_push_config_rejects_mismatched_vapid_key_pair(self):
-        self._set_session()
-        settings = _vapid_environment()
-        settings["VAPID_PUBLIC_KEY"] = _b64url(b"\x04" + b"\x01" * 64)
-        with patch.dict(os.environ, settings):
-            response = self.client.get("/notifications/push/config")
-
-        self.assertEqual(response.status_code, 503)
-        self.assertIn("does not match", response.get_json()["error"])
-
-    def test_user_can_save_and_remove_only_their_valid_subscription(self):
-        self._set_session(role="employer", user_id=20)
-        subscription = _push_subscription()
-        connection = NotificationConnection()
-        with patch.dict(os.environ, _vapid_environment()), patch.object(
-            workconnect, "get_db_connection", return_value=connection
-        ):
-            saved = self.client.post(
-                "/notifications/push/subscribe",
-                json=subscription,
-                headers={"X-CSRF-Token": "test-csrf-token"},
-            )
-        self.assertEqual(saved.status_code, 200)
-        self.assertEqual(saved.get_json(), {"saved": True})
-        insert, values = connection.statements[0]
-        self.assertIn("INSERT INTO push_subscriptions", insert)
-        self.assertEqual(values[0], 20)
-        self.assertEqual(values[2:], (
-            subscription["endpoint"],
-            subscription["keys"]["p256dh"],
-            subscription["keys"]["auth"],
-        ))
-        self.assertEqual(connection.commits, 1)
-
-        with patch.object(workconnect, "get_db_connection", return_value=connection):
-            removed = self.client.post(
-                "/notifications/push/unsubscribe",
-                json=subscription,
-                headers={"X-CSRF-Token": "test-csrf-token"},
-            )
-        self.assertEqual(removed.status_code, 200)
-        self.assertIn("DELETE FROM push_subscriptions", connection.statements[1][0])
-        self.assertEqual(connection.statements[1][1][0], 20)
-        self.assertEqual(connection.commits, 2)
-
-    def test_subscriptions_cannot_be_saved_when_vapid_is_unconfigured(self):
-        self._set_session()
-        empty_values = {
-            "VAPID_PUBLIC_KEY": "",
-            "VAPID_PRIVATE_KEY": "",
-            "VAPID_SUBJECT": "",
-        }
-        with patch.dict(os.environ, empty_values), patch.object(
-            workconnect, "get_db_connection"
-        ) as get_connection:
-            response = self.client.post(
-                "/notifications/push/subscribe",
-                json=_push_subscription(),
-                headers={"X-CSRF-Token": "test-csrf-token"},
-            )
-
-        self.assertEqual(response.status_code, 503)
-        self.assertIn("VAPID_PUBLIC_KEY", response.get_json()["error"])
-        get_connection.assert_not_called()
-
-    def test_subscription_rejects_invalid_endpoint_and_csrf(self):
-        self._set_session()
-        invalid = _push_subscription()
-        invalid["endpoint"] = "https://127.0.0.1/private"
-        with patch.object(workconnect, "get_db_connection") as get_connection:
-            response = self.client.post(
-                "/notifications/push/subscribe",
-                json=invalid,
-                headers={"X-CSRF-Token": "test-csrf-token"},
-            )
-        self.assertEqual(response.status_code, 400)
-        get_connection.assert_not_called()
-
-        invalid["endpoint"] = "https://fcm.googleapis.com/fcm/send/browser-endpoint"
-        with patch.object(workconnect, "get_db_connection") as get_connection:
-            response = self.client.post(
-                "/notifications/push/subscribe",
-                json=invalid,
-                headers={"X-CSRF-Token": "wrong-token"},
-            )
-        self.assertEqual(response.status_code, 400)
-        get_connection.assert_not_called()
 
     def test_notification_history_shows_unread_state_and_open_marks_read(self):
         self._set_session()
@@ -362,58 +206,6 @@ class NotificationRouteTests(unittest.TestCase):
         self.assertIn("sqlstate=42000", captured.output[0])
         self.assertNotIn("private database detail", captured.output[0])
         self.assertNotIn("1142", response.get_data(as_text=True))
-
-    def test_push_delivery_removes_expired_subscriptions(self):
-        subscription = _stored_push_subscription(4)
-        connection = NotificationConnection(results=[[subscription]])
-        expired_response = Mock(status_code=410)
-        with patch.dict(os.environ, _vapid_environment()), patch.object(
-            workconnect, "get_db_connection", return_value=connection
-        ), patch.object(
-            workconnect,
-            "webpush",
-            side_effect=WebPushException("subscription expired", response=expired_response),
-        ) as send_push, workconnect.app.test_request_context("/"):
-            workconnect._send_push_notification(
-                12, 61, "Application status updated", "Your application was hired."
-            )
-
-        self.assertEqual(send_push.call_count, 1)
-        self.assertEqual(
-            send_push.call_args.kwargs["subscription_info"]["endpoint"],
-            subscription["endpoint"],
-        )
-        payload = json.loads(send_push.call_args.kwargs["data"])
-        self.assertEqual(payload["title"], "Application status updated")
-        self.assertIn("/notifications/61/open", payload["url"])
-        self.assertEqual(payload["tag"], "workconnect-notification-61")
-        self.assertIn(
-            "DELETE FROM push_subscriptions", connection.statements[1][0]
-        )
-        self.assertEqual(connection.statements[1][1], (4, 12))
-        self.assertEqual(connection.commits, 1)
-
-    def test_push_delivery_errors_are_logged_and_subscription_is_retained(self):
-        subscription = _stored_push_subscription(5)
-        connection = NotificationConnection(results=[[subscription]])
-        service_response = Mock(status_code=503)
-        with patch.dict(os.environ, _vapid_environment()), patch.object(
-            workconnect, "get_db_connection", return_value=connection
-        ), patch.object(
-            workconnect,
-            "webpush",
-            side_effect=WebPushException("temporary service failure", response=service_response),
-        ), workconnect.app.test_request_context("/"), self.assertLogs(
-            workconnect.app.logger.name, level="WARNING"
-        ) as captured:
-            workconnect._send_push_notification(
-                12, 61, "Application status updated", "Your application was rejected."
-            )
-
-        self.assertEqual(len(connection.statements), 1)
-        self.assertEqual(connection.commits, 0)
-        self.assertIn("HTTP 503", captured.output[0])
-
 
 if __name__ == "__main__":
     unittest.main()

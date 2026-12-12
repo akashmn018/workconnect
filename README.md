@@ -13,7 +13,7 @@ Flask application, a MySQL database, and a responsive frontend served by Flask.
 - Separate, job-specific arrival verification using an expiring QR code or OTP.
 - Employer attendance history, worker-employer chat, and work completion
   verification.
-- Per-user application notification history and optional browser push alerts.
+- Per-user application notification history and unread counts.
 - Payment tracking and optional Razorpay, Twilio Verify, and Google Maps
   integrations.
 
@@ -28,7 +28,6 @@ the assigned worker at a particular job.
 - MySQL with `mysql-connector-python`
 - Pillow for profile-image validation and processing
 - `qrcode` for job-arrival QR codes
-- `pywebpush` for VAPID-authenticated browser push notifications
 
 ## Project layout
 
@@ -160,11 +159,10 @@ environments as appropriate:
 - `MYSQL_PASSWORD`
 
 - Set `SESSION_COOKIE_SECURE=true` for Vercel's HTTPS deployment.
-- For browser push, add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and
-  `VAPID_SUBJECT`. Generate a stable pair with
-  `python -m backend.generate_vapid_keys`; store the private key only as a
-  Vercel secret. Apply migration 017 to the production database before
-  enabling subscriptions.
+- Browser push notifications are not part of the application; no VAPID
+  environment variables or push service configuration are required. Apply
+  migration 017 to the production database to enable in-app notification
+  history.
 - Add `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and
   `TWILIO_VERIFY_SERVICE_SID` to enable phone verification.
 - Add `GOOGLE_MAPS_API_KEY` and the `RAZORPAY_*` variables only when enabling
@@ -188,6 +186,17 @@ provide durable writable storage, so identity-document uploads will not work
 reliably there. Configure private, durable object storage for those documents,
 or host the app in an environment with persistent storage, before enabling
 identity verification in production.
+
+Vercel Functions also limit request bodies to 4.5 MB by default, while WorkConnect
+accepts profile photos up to 5 MB and identity documents up to 10 MB. Larger
+uploads can be rejected before reaching Flask. Vercel currently offers a 20 MiB
+request-body limit in public beta for eligible Pro or Enterprise projects with
+Fluid Compute and 4 GB Performance memory; enable it with
+`VERCEL_SUPPORT_LARGE_REQUEST_BODY=1` in the relevant Vercel environment. This
+does not make the function filesystem durable, and large private document
+downloads may also require object storage. For reliable uploads and downloads,
+use private durable storage with direct browser uploads. See
+[Vercel Function limits](https://vercel.com/docs/functions/limitations#request-body-size).
 
 ## Run tests
 
