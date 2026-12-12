@@ -6,6 +6,7 @@ from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock, patch
 
+import mysql.connector
 from cryptography.hazmat.primitives import serialization
 from py_vapid import Vapid
 from pywebpush import WebPushException
@@ -311,6 +312,31 @@ class NotificationRouteTests(unittest.TestCase):
         self.assertEqual(response.get_json(), {"unread_count": 3})
         self.assertEqual(connection.statements[0][1], (20,))
         self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+
+    def test_unread_count_database_error_logs_only_safe_mysql_metadata(self):
+        self._set_session()
+        connection = NotificationConnection(
+            errors=[
+                mysql.connector.ProgrammingError(
+                    "private database detail",
+                    errno=1142,
+                    sqlstate="42000",
+                )
+            ]
+        )
+        with patch.object(workconnect, "get_db_connection", return_value=connection):
+            with self.assertLogs(workconnect.app.logger, level="ERROR") as captured:
+                response = self.client.get("/notifications/unread-count")
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            response.get_json(),
+            {"error": "Notification count is temporarily unavailable."},
+        )
+        self.assertIn("mysql_errno=1142", captured.output[0])
+        self.assertIn("sqlstate=42000", captured.output[0])
+        self.assertNotIn("private database detail", captured.output[0])
+        self.assertNotIn("1142", response.get_data(as_text=True))
 
     def test_push_delivery_removes_expired_subscriptions(self):
         subscription = _stored_push_subscription(4)

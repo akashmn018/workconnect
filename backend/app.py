@@ -2539,8 +2539,13 @@ def unread_notification_count():
             (session["user_id"],),
         )
         result = cursor.fetchone()
-    except mysql.connector.Error:
-        current_app.logger.error("WorkConnect could not load unread notifications.")
+    except mysql.connector.Error as error:
+        current_app.logger.error(
+            "WorkConnect could not load unread notifications "
+            "(mysql_errno=%s, sqlstate=%s).",
+            getattr(error, "errno", None),
+            getattr(error, "sqlstate", None),
+        )
         return jsonify(error="Notification count is temporarily unavailable."), 500
     finally:
         _close_cursor(cursor)
