@@ -531,30 +531,6 @@ class AuthenticationRouteTests(unittest.TestCase):
             self.assertEqual(browser_session["account_type"], "employer")
             self.assertNotIn("password_hash", browser_session)
 
-    def test_login_redirects_to_safe_notification_destination(self):
-        csrf = self._csrf_token("/login?next=%2Fnotifications%2F61%2Fopen")
-        connection = FakeConnection(
-            result={
-                "user_id": 12,
-                "account_type": "worker",
-                "password_hash": generate_password_hash("correct-password"),
-            }
-        )
-
-        with patch.object(workconnect, "get_db_connection", return_value=connection):
-            response = self.client.post(
-                "/login",
-                data={
-                    "csrf_token": csrf,
-                    "next": "/notifications/61/open",
-                    "email": "worker@example.test",
-                    "password": "correct-password",
-                },
-            )
-
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.headers["Location"], "/notifications/61/open")
-
     def test_login_ignores_external_next_destination(self):
         response = self.client.get("/login?next=https%3A%2F%2Fexample.com")
 

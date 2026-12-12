@@ -801,51 +801,6 @@ razorpayOrderForms.forEach((form) => {
   });
 });
 
-const notificationBell = document.querySelector("[data-notification-bell]");
-
-if (notificationBell) {
-  const notificationCount = notificationBell.querySelector(
-    "[data-notification-count]"
-  );
-  const updateNotificationCount = async () => {
-    try {
-      const response = await fetch(notificationBell.dataset.countUrl, {
-        headers: { Accept: "application/json" },
-        credentials: "same-origin",
-        cache: "no-store",
-      });
-      const result = await response.json();
-      if (!response.ok || !Number.isSafeInteger(result.unread_count)) {
-        throw new Error(result.error || "Notification count is unavailable.");
-      }
-
-      const unreadCount = Math.max(0, result.unread_count);
-      notificationCount.textContent = unreadCount > 99
-        ? "99+"
-        : String(unreadCount);
-      notificationCount.hidden = unreadCount === 0;
-      notificationBell.setAttribute(
-        "aria-label",
-        unreadCount
-          ? `Notifications, ${unreadCount} unread`
-          : "Notifications"
-      );
-      notificationBell.dataset.state = "ready";
-    } catch (error) {
-      notificationBell.dataset.state = "error";
-      notificationBell.setAttribute(
-        "aria-label",
-        "Notifications, unread count unavailable"
-      );
-      console.error("Could not load the WorkConnect notification count.", error);
-    }
-  };
-
-  updateNotificationCount();
-  window.setInterval(updateNotificationCount, 60000);
-  window.addEventListener("focus", updateNotificationCount);
-}
-
 const unregisterLegacyPushWorker = async () => {
   if (!("serviceWorker" in navigator)) {
     return;

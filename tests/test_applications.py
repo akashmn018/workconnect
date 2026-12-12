@@ -70,17 +70,7 @@ class ApplicationRouteTests(unittest.TestCase):
 
     def test_worker_applies_once_to_an_open_job(self):
         self._set_session("worker", 12)
-        connection = ApplicationConnection(
-            results=[
-                {
-                    "application_id": 41,
-                    "employer_user_id": 20,
-                    "job_title": "Painter",
-                    "worker_name": "Asha Kumar",
-                }
-            ],
-            rowcounts=[1],
-        )
+        connection = ApplicationConnection(rowcounts=[1])
 
         with patch.object(
             workconnect, "get_db_connection", return_value=connection
@@ -97,19 +87,13 @@ class ApplicationRouteTests(unittest.TestCase):
         self.assertIn("j.deadline >= CURRENT_DATE", statement)
         self.assertIn("JOIN worker_profiles", statement)
         self.assertEqual(parameters, (12, 12, 7))
-        notification_insert = connection.statements[2]
-        self.assertIn("INSERT INTO notifications", notification_insert[0])
-        self.assertEqual(
-            notification_insert[1],
-            (
-                20,
-                41,
-                "application_received",
-                "New job application",
-                "Asha Kumar applied for Painter.",
-            ),
-        )
+        self.assertEqual(len(connection.statements), 1)
         self.assertEqual(connection.commits, 1)
+        with self.client.session_transaction() as browser_session:
+            self.assertEqual(
+                browser_session["_flashes"],
+                [("success", "Your application has been submitted.")],
+            )
 
     def test_worker_job_detail_displays_existing_application_status(self):
         self._set_session("worker", 12)
@@ -2062,20 +2046,12 @@ class ApplicationRouteTests(unittest.TestCase):
             parameters,
             ("shortlisted", "shortlisted", "shortlisted", 31, 7, 20, "shortlisted"),
         )
-        notification_insert = next(
-            statement
-            for statement in connection.statements
-            if "INSERT INTO notifications" in statement[0]
-        )
-        self.assertEqual(
-            notification_insert[1],
-            (
-                12,
-                31,
-                "application_status_changed",
-                "Application status updated",
-                "Your application for Painter is now shortlisted.",
-            ),
+        self.assertFalse(
+            any(
+                "INSERT INTO notifications" in statement
+                or "FROM notifications AS" in statement
+                for statement, _ in connection.statements
+            )
         )
         self.assertEqual(connection.commits, 1)
 
@@ -2168,7 +2144,7 @@ class ApplicationRouteTests(unittest.TestCase):
         )
         self.assertEqual(duplicate_connection.commits, 1)
 
-    def test_rejecting_an_application_notifies_the_worker(self):
+    def test_rejecting_an_application_does_not_use_notification_storage(self):
         self._set_session("employer", 20)
         connection = ApplicationConnection(
             results=[
@@ -2192,21 +2168,14 @@ class ApplicationRouteTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 302)
-        notification_insert = next(
-            statement
-            for statement in connection.statements
-            if "INSERT INTO notifications" in statement[0]
+        self.assertFalse(
+            any(
+                "INSERT INTO notifications" in statement
+                or "FROM notifications AS" in statement
+                for statement, _ in connection.statements
+            )
         )
-        self.assertEqual(notification_insert[1][0:4], (
-            12,
-            31,
-            "application_status_changed",
-            "Application status updated",
-        ))
-        self.assertEqual(
-            notification_insert[1][4],
-            "Your application for Painter is now rejected.",
-        )
+        self.assertEqual(connection.commits, 1)
     def test_status_update_returns_404_for_another_employers_application(self):
         self._set_session("employer", 20)
         connection = ApplicationConnection(results=[None], rowcounts=[0])

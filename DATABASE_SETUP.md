@@ -247,19 +247,10 @@ as serverless deployments) with:
 source backend/migrations/016_worker_profile_photos_storage.sql
 ```
 
-For per-user in-app application notifications, apply migration 017 after
-migration 016:
-
-```text
-source backend/migrations/017_web_push_notifications.sql
-```
-
-New databases created from `backend/schema.sql` already include the in-app
-notification table. Migration 017 also creates the legacy
-`push_subscriptions` table; WorkConnect no longer reads or writes that table,
-and the migration is retained without dropping existing subscription records.
-No VAPID keys or browser notification permissions are needed. In-app
-notification history and unread counts remain available to signed-in users.
+Migration 017 is retained as historical database change only. The current
+application does not use browser push subscriptions or per-user application
+notification history; do not apply migration 017 for a current deployment.
+New databases created from `backend/schema.sql` do not create those tables.
 
 To populate fictional sample records for a local check, run this at the MySQL
 prompt after the schema:

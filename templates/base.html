@@ -42,19 +42,6 @@
               <a href="{{ url_for('new_job') }}">Post a job</a>
               <a href="{{ url_for('employer_profile') }}">My profile</a>
             {% endif %}
-            {% if not session.get('is_admin') and session.get('account_type') in ['worker', 'employer'] %}
-              <a
-                class="notification-bell"
-                href="{{ url_for('notification_history') }}"
-                aria-label="Notifications"
-                data-notification-bell
-                data-count-url="{{ url_for('unread_notification_count') }}">
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
-                </svg>
-                <span class="notification-bell-count" data-notification-count hidden>0</span>
-              </a>
-            {% endif %}
             <form class="nav-logout-form" action="{{ url_for('logout') }}" method="post">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button class="nav-logout" type="submit">Log out</button>

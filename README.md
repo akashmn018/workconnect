@@ -13,7 +13,6 @@ Flask application, a MySQL database, and a responsive frontend served by Flask.
 - Separate, job-specific arrival verification using an expiring QR code or OTP.
 - Employer attendance history, worker-employer chat, and work completion
   verification.
-- Per-user application notification history and unread counts.
 - Payment tracking and optional Razorpay, Twilio Verify, and Google Maps
   integrations.
 
@@ -159,10 +158,11 @@ environments as appropriate:
 - `MYSQL_PASSWORD`
 
 - Set `SESSION_COOKIE_SECURE=true` for Vercel's HTTPS deployment.
-- Browser push notifications are not part of the application; no VAPID
-  environment variables or push service configuration are required. Apply
-  migration 017 to the production database to enable in-app notification
-  history.
+- Browser push notifications and per-user application notification history
+  are not part of the current application. No VAPID setup,
+  push-subscription table, or application-notification history table is
+  required. Migration 017 is retained for history only and should not be
+  applied.
 - Add `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and
   `TWILIO_VERIFY_SERVICE_SID` to enable phone verification.
 - Add `GOOGLE_MAPS_API_KEY` and the `RAZORPAY_*` variables only when enabling
@@ -170,15 +170,14 @@ environments as appropriate:
 
 The app refuses to start without a valid `FLASK_SECRET_KEY` and MySQL
 username/password. Configure a remotely reachable MySQL database; `localhost`
-and `127.0.0.1` refer to the Vercel function itself. Apply outstanding
-migrations to the existing production database in sequence; do not reload the
-full schema over existing records. See [DATABASE_SETUP.md](./DATABASE_SETUP.md)
-for migration and integration details.
+and `127.0.0.1` refer to the Vercel function itself. Apply only migrations
+required by features enabled in the current application, in sequence; do not
+reload the full schema over existing records. See
+[DATABASE_SETUP.md](./DATABASE_SETUP.md) for migration and integration details.
 
-Vercel serves the app over HTTPS, which satisfies the secure-context requirement
-for service workers and Web Push. On mobile, Android browser support depends on
-the browser, and iOS Web Push requires a compatible iOS version and an installed
-Home Screen web app.
+Vercel serves the app over HTTPS. Browser push notifications and per-user
+application notification history are not part of WorkConnect; the frontend
+cleans up any legacy push-service-worker registration.
 
 Worker profile photos are stored in MySQL when running on Vercel. Identity
 verification documents still use the local filesystem; Vercel Functions do not

@@ -216,25 +216,6 @@ def _razorpay_settings():
     return key_id, key_secret
 
 
-def _insert_application_notification(
-    cursor,
-    user_id: int,
-    application_id: int,
-    notification_type: str,
-    title: str,
-    body: str,
-) -> None:
-    cursor.execute(
-        """
-        INSERT INTO notifications (
-            user_id, application_id, notification_type, title, body
-        )
-        VALUES (%s, %s, %s, %s, %s)
-        """,
-        (user_id, application_id, notification_type, title, body),
-    )
-
-
 def _razorpay_webhook_secret():
     secret = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "").strip()
     if not secret:
@@ -1906,50 +1887,25 @@ def apply_to_job(job_id: int):
             connection.rollback()
             flash("This job is no longer accepting applications.", "error")
             return redirect(url_for("jobs"))
-        application_id = cursor.lastrowid
-        cursor.execute(
-            """
-            SELECT a.application_id, j.employer_user_id, j.title AS job_title,
-                   worker.name AS worker_name
-            FROM applications AS a
-            JOIN jobs AS j ON j.job_id = a.job_id
-            JOIN users AS worker ON worker.user_id = a.worker_user_id
-            WHERE a.application_id = %s AND a.worker_user_id = %s
-            """,
-            (application_id, user_id),
-        )
-        application = cursor.fetchone()
-        if application is None:
-            connection.rollback()
-            current_app.logger.error(
-                "WorkConnect could not find the new application notification context."
-            )
-            raise DatabaseConnectionError(
-                "Unable to complete the job application."
-            )
-        title = "New job application"
-        body = f"{application['worker_name']} applied for {application['job_title']}."
-        _insert_application_notification(
-            cursor,
-            application["employer_user_id"],
-            application["application_id"],
-            "application_received",
-            title,
-            body,
-        )
         connection.commit()
     except mysql.connector.IntegrityError as error:
         _rollback(connection)
         if error.errno == 1062:
             flash("You have already applied for this job.", "info")
             return redirect(url_for("worker_dashboard"))
-        current_app.logger.error("WorkConnect application submission failed.")
+        current_app.logger.exception(
+            "WorkConnect application submission failed (MySQL error %s).",
+            error.errno,
+        )
         raise DatabaseConnectionError(
             "Unable to submit the job application."
         ) from None
-    except mysql.connector.Error:
+    except mysql.connector.Error as error:
         _rollback(connection)
-        current_app.logger.error("WorkConnect application submission failed.")
+        current_app.logger.exception(
+            "WorkConnect application submission failed (MySQL error %s).",
+            error.errno,
+        )
         raise DatabaseConnectionError(
             "Unable to submit the job application."
         ) from None
@@ -2175,171 +2131,6 @@ def logout():
         abort(400)
     session.clear()
     return redirect(url_for("home"))
-
-
-def _notification_api_auth_error():
-    if not session.get("user_id"):
-        return jsonify(error="Sign in to manage notifications."), 401
-    if session.get("account_type") not in {"worker", "employer"}:
-        return jsonify(error="You are not authorized to manage notifications."), 403
-    return None
-
-
-@app.get("/notifications/unread-count")
-def unread_notification_count():
-    auth_error = _notification_api_auth_error()
-    if auth_error is not None:
-        return auth_error
-
-    connection = get_db_connection()
-    cursor = connection.cursor(dictionary=True)
-    try:
-        cursor.execute(
-            """
-            SELECT COUNT(*) AS unread_count
-            FROM notifications
-            WHERE user_id = %s AND read_at IS NULL
-            """,
-            (session["user_id"],),
-        )
-        result = cursor.fetchone()
-    except mysql.connector.Error as error:
-        current_app.logger.error(
-            "WorkConnect could not load unread notifications "
-            "(mysql_errno=%s, sqlstate=%s).",
-            getattr(error, "errno", None),
-            getattr(error, "sqlstate", None),
-        )
-        return jsonify(error="Notification count is temporarily unavailable."), 500
-    finally:
-        _close_cursor(cursor)
-
-    response = jsonify(unread_count=int(result["unread_count"]))
-    response.headers["Cache-Control"] = "private, no-store"
-    return response
-
-
-@app.get("/notifications")
-def notification_history():
-    if not session.get("user_id"):
-        return redirect(url_for("login"))
-    if session.get("account_type") not in {"worker", "employer"}:
-        abort(403)
-
-    connection = get_db_connection()
-    cursor = connection.cursor(dictionary=True)
-    try:
-        cursor.execute(
-            """
-            SELECT notification_id, notification_type, title, body,
-                   created_at, read_at
-            FROM notifications
-            WHERE user_id = %s
-            ORDER BY created_at DESC, notification_id DESC
-            LIMIT 100
-            """,
-            (session["user_id"],),
-        )
-        notifications = cursor.fetchall()
-        cursor.execute(
-            """
-            SELECT COUNT(*) AS unread_count
-            FROM notifications
-            WHERE user_id = %s AND read_at IS NULL
-            """,
-            (session["user_id"],),
-        )
-        unread_count = int(cursor.fetchone()["unread_count"])
-    except mysql.connector.Error as error:
-        current_app.logger.error(
-            "WorkConnect could not load notification history "
-            "(mysql_errno=%s, sqlstate=%s).",
-            getattr(error, "errno", None),
-            getattr(error, "sqlstate", None),
-        )
-        raise DatabaseConnectionError(
-            "Unable to load notification history."
-        ) from None
-    finally:
-        _close_cursor(cursor)
-
-    response = current_app.make_response(
-        render_template(
-            "notifications.html",
-            notifications=notifications,
-            unread_count=unread_count,
-        )
-    )
-    response.headers["Cache-Control"] = "private, no-store"
-    return response
-
-
-@app.get("/notifications/<int:notification_id>/open")
-def open_notification(notification_id: int):
-    if not session.get("user_id"):
-        return redirect(
-            url_for(
-                "login",
-                next=url_for(
-                    "open_notification", notification_id=notification_id
-                ),
-            )
-        )
-    account_type = session.get("account_type")
-    if account_type not in {"worker", "employer"}:
-        abort(403)
-
-    connection = get_db_connection()
-    cursor = connection.cursor(dictionary=True)
-    try:
-        cursor.execute(
-            """
-            SELECT n.notification_type, a.job_id, a.worker_user_id,
-                   j.employer_user_id
-            FROM notifications AS n
-            JOIN applications AS a ON a.application_id = n.application_id
-            JOIN jobs AS j ON j.job_id = a.job_id
-            WHERE n.notification_id = %s AND n.user_id = %s
-            """,
-            (notification_id, session["user_id"]),
-        )
-        notification = cursor.fetchone()
-        if notification is None:
-            abort(404)
-        if (
-            notification["notification_type"] == "application_received"
-            and account_type == "employer"
-            and notification["employer_user_id"] == session["user_id"]
-        ):
-            target = url_for("job_applicants", job_id=notification["job_id"])
-        elif (
-            notification["notification_type"] == "application_status_changed"
-            and account_type == "worker"
-            and notification["worker_user_id"] == session["user_id"]
-        ):
-            target = url_for("job_detail", job_id=notification["job_id"])
-        else:
-            abort(404)
-
-        cursor.execute(
-            """
-            UPDATE notifications
-            SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP)
-            WHERE notification_id = %s AND user_id = %s
-            """,
-            (notification_id, session["user_id"]),
-        )
-        connection.commit()
-    except mysql.connector.Error:
-        _rollback(connection)
-        current_app.logger.error("WorkConnect could not mark a notification as read.")
-        raise DatabaseConnectionError(
-            "Unable to open this notification."
-        ) from None
-    finally:
-        _close_cursor(cursor)
-
-    return redirect(target)
 
 
 @app.get("/worker/dashboard")
@@ -3084,8 +2875,7 @@ def update_application_status(job_id: int, application_id: int):
     try:
         cursor.execute(
             """
-            SELECT a.application_id, a.worker_user_id, a.status,
-                   a.work_status, a.arrival_status, j.title AS job_title
+            SELECT a.application_id
             FROM applications AS a
             JOIN jobs AS j ON j.job_id = a.job_id
             WHERE a.application_id = %s AND a.job_id = %s
@@ -3125,9 +2915,6 @@ def update_application_status(job_id: int, application_id: int):
                 session["user_id"],
                 new_status,
             ),
-        )
-        status_changed = (
-            previous_application["status"] != new_status and cursor.rowcount != 0
         )
         if cursor.rowcount == 0:
             cursor.execute(
@@ -3203,23 +2990,6 @@ def update_application_status(job_id: int, application_id: int):
                     """,
                     (application_id, hired_application["worker_user_id"]),
                 )
-        if status_changed:
-            title = "Application status updated"
-            status_label = APPLICATION_STATUS_LABELS.get(
-                new_status, new_status.title()
-            )
-            body = (
-                f"Your application for {previous_application['job_title']} "
-                f"is now {status_label.lower()}."
-            )
-            _insert_application_notification(
-                cursor,
-                previous_application["worker_user_id"],
-                application_id,
-                "application_status_changed",
-                title,
-                body,
-            )
         connection.commit()
     except mysql.connector.Error:
         _rollback(connection)
