@@ -4,6 +4,21 @@
 {% block description %}Review your WorkConnect profile and job applications.{% endblock %}
 {% block body_class %}worker-dashboard-page{% endblock %}
 
+{% macro application_card(application) %}
+  <article class="application-card">
+    <div class="application-details">
+      <h3>{{ application.job_title }}</h3>
+      <p class="application-employer">{{ application.employer }}</p>
+      <p class="application-date">Applied {{ application.applied_at }}</p>
+    </div>
+    <div class="application-status">
+      <span class="status-label">Status</span>
+      <span class="status-badge">{{ application.status }}</span>
+    </div>
+    <a class="application-view-link" href="{{ url_for('job_detail', job_id=application.job_id) }}" aria-label="View job: {{ application.job_title }}">View job</a>
+  </article>
+{% endmacro %}
+
 {% block content %}
   <section class="page-intro dashboard-intro">
     <div class="container">
@@ -112,21 +127,20 @@
 
         {% if applications %}
           <div class="application-list">
-            {% for application in applications %}
-              <article class="application-card">
-                <div class="application-details">
-                  <h3>{{ application.job_title }}</h3>
-                  <p class="application-employer">{{ application.employer }}</p>
-                  <p class="application-date">Applied {{ application.applied_at }}</p>
-                </div>
-                <div class="application-status">
-                  <span class="status-label">Status</span>
-                  <span class="status-badge">{{ application.status }}</span>
-                </div>
-                <a class="application-view-link" href="{{ url_for('job_detail', job_id=application.job_id) }}" aria-label="View job: {{ application.job_title }}">View job</a>
-              </article>
+            {% for application in applications[:3] %}
+              {{ application_card(application) }}
             {% endfor %}
           </div>
+          {% if applications|length > 3 %}
+            <details class="dashboard-more-items">
+              <summary>Show {{ applications|length - 3 }} more application{% if applications|length != 4 %}s{% endif %}</summary>
+              <div class="application-list">
+                {% for application in applications[3:] %}
+                  {{ application_card(application) }}
+                {% endfor %}
+              </div>
+            </details>
+          {% endif %}
         {% else %}
           <div class="empty-state dashboard-empty" role="status">
             <span class="empty-state-icon" aria-hidden="true">＋</span>

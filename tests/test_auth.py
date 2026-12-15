@@ -2,6 +2,7 @@ import io
 import os
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -93,6 +94,28 @@ class AuthenticationRouteTests(unittest.TestCase):
     def setUp(self):
         workconnect.app.config.update(TESTING=True)
         self.client = workconnect.app.test_client()
+
+    def test_vercel_deployments_use_secure_session_cookies_by_default(self):
+        with patch.dict(
+            os.environ,
+            {"VERCEL": "1", "SESSION_COOKIE_SECURE": "false"},
+            clear=False,
+        ):
+            self.assertTrue(workconnect._secure_session_cookies())
+
+        with patch.dict(
+            os.environ,
+            {"VERCEL": "0", "SESSION_COOKIE_SECURE": "true"},
+            clear=False,
+        ):
+            self.assertTrue(workconnect._secure_session_cookies())
+
+        with patch.dict(
+            os.environ,
+            {"VERCEL": "0", "SESSION_COOKIE_SECURE": "false"},
+            clear=False,
+        ):
+            self.assertFalse(workconnect._secure_session_cookies())
 
     def _csrf_token(self, path):
         self.client.get(path)
@@ -336,10 +359,6 @@ class AuthenticationRouteTests(unittest.TestCase):
                 "experience_years": 3,
                 "contact_visible": False,
                 "profile_photo_path": None,
-                "verification_status": "not_verified",
-                "verification_rejection_reason": None,
-                "verification_submitted_at": None,
-                "verification_reviewed_at": None,
             }
         )
         with patch.object(
@@ -588,13 +607,6 @@ class AuthenticationRouteTests(unittest.TestCase):
         with self.client.session_transaction() as browser_session:
             self.assertTrue(browser_session["is_admin"])
 
-        homepage = self.client.get("/")
-        navigation = homepage.data.split(b'<nav class="site-nav"', 1)[1].split(
-            b"</nav>", 1
-        )[0]
-        self.assertIn(b"Admin verification", navigation)
-        self.assertNotIn(b"Post a Job", navigation)
-
     def test_role_pages_require_login_and_correct_role(self):
         response = self.client.get("/worker/dashboard")
         self.assertEqual(response.status_code, 302)
@@ -669,7 +681,25 @@ class AuthenticationRouteTests(unittest.TestCase):
                 "location": "Greenfield",
                 "skills": "Painting, Gardening",
                 "profile_photo_path": "worker_profiles/" + ("c" * 32) + ".jpg",
-            }
+                "verification_status": "not_verified",
+                "verification_rejection_reason": None,
+                "verification_reviewed_at": None,
+            },
+            rows=[
+                {
+                    "job_id": job_id,
+                    "job_title": title,
+                    "employer": "Greenfield Homes",
+                    "applied_at": datetime(2026, 12, job_id),
+                    "status": "pending",
+                }
+                for job_id, title in (
+                    (1, "Painter"),
+                    (2, "Gardener"),
+                    (3, "Electrician"),
+                    (4, "Cleaner"),
+                )
+            ],
         )
         with patch.object(workconnect, "get_db_connection", return_value=connection):
             response = self.client.get("/worker/dashboard")
@@ -677,7 +707,15 @@ class AuthenticationRouteTests(unittest.TestCase):
         self.assertIn(b"Welcome, Asha Kumar", response.data)
         self.assertIn(b"Painting", response.data)
         self.assertIn(b"Gardening", response.data)
+        self.assertIn(b"Show 1 more application", response.data)
+        self.assertIn(b"Cleaner", response.data)
         self.assertIn(b"/workers/12/photo", response.data)
+        self.assertIn(b"Identity verification", response.data)
+        self.assertIn(b"Identity not verified", response.data)
+        self.assertIn(
+            "wp.verification_status",
+            connection.cursors[0].statements[0][0],
+        )
 
     def test_employer_dashboard_renders_for_employer_role(self):
         with self.client.session_transaction() as browser_session:
@@ -687,14 +725,20 @@ class AuthenticationRouteTests(unittest.TestCase):
             result={"name": "Greenfield Homes"},
             rows=[
                 {
-                    "id": 6,
-                    "title": "Painter",
+                    "id": job_id,
+                    "title": title,
                     "location": "Greenfield",
                     "daily_wage": 700,
                     "working_hours": "9 AM–5 PM",
                     "deadline": "2026-12-10",
                     "applicant_count": 3,
                 }
+                for job_id, title in (
+                    (6, "Painter"),
+                    (7, "Gardener"),
+                    (8, "Electrician"),
+                    (9, "Cleaner"),
+                )
             ],
         )
         with patch.object(workconnect, "get_db_connection", return_value=connection):
@@ -702,6 +746,9 @@ class AuthenticationRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Greenfield Homes", response.data)
         self.assertIn(b"Painter", response.data)
+        self.assertIn(b"Show 1 more active job", response.data)
+        self.assertIn(b"Gardener", response.data)
+        self.assertIn(b"Cleaner", response.data)
         self.assertIn(b"3", response.data)
 
     def test_employer_job_form_is_role_protected(self):
@@ -771,7 +818,7 @@ class AuthenticationRouteTests(unittest.TestCase):
                 "profile_photo_path": None,
                 "verification_status": "pending",
                 "verification_rejection_reason": None,
-                "verification_submitted_at": None,
+                "verification_submitted_at": datetime(2026, 12, 4),
                 "verification_reviewed_at": None,
             },
             profile_reviews=[
@@ -809,6 +856,7 @@ class AuthenticationRouteTests(unittest.TestCase):
         self.assertIn(b"Painting", response.data)
         self.assertIn(b"Profile completion", response.data)
         self.assertIn(b"80%", response.data)
+        self.assertIn(b"Identity verification status", response.data)
         self.assertIn(b"Pending identity review", response.data)
         self.assertIn(b"Work history", response.data)
         self.assertIn(b"Painter", response.data)
@@ -820,7 +868,10 @@ class AuthenticationRouteTests(unittest.TestCase):
             "wp.experience_years",
             connection.cursors[0].statements[0][0],
         )
-        self.assertIn("wp.verification_status", connection.cursors[0].statements[0][0])
+        self.assertIn(
+            "wp.verification_status",
+            connection.cursors[0].statements[0][0],
+        )
 
     def test_worker_profile_rejects_experience_outside_supported_range(self):
         with self.client.session_transaction() as browser_session:
@@ -837,7 +888,6 @@ class AuthenticationRouteTests(unittest.TestCase):
                 "experience_years": None,
                 "contact_visible": False,
                 "profile_photo_path": None,
-                "verification_status": "not_verified",
             }
         )
         with patch.object(workconnect, "get_db_connection", return_value=connection):

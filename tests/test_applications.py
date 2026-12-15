@@ -1247,6 +1247,7 @@ class ApplicationRouteTests(unittest.TestCase):
             location.get_json(),
             {
                 "available": True,
+                "destination": "12.9716000,77.5946000",
                 "work_address": "12 Garden Street, Greenfield",
                 "latitude": 12.9716,
                 "longitude": 77.5946,
@@ -1277,6 +1278,87 @@ class ApplicationRouteTests(unittest.TestCase):
         ):
             other_employer = self.client.get("/jobs/7/location/details")
         self.assertEqual(other_employer.status_code, 404)
+
+    def test_job_location_navigation_uses_general_location_as_fallback(self):
+        self._set_session("employer", 20)
+        job = {
+            "job_id": 7,
+            "employer_user_id": 20,
+            "title": "Painter",
+            "location": "Greenfield",
+            "work_address": None,
+            "latitude": None,
+            "longitude": None,
+        }
+        with patch.object(
+            workconnect,
+            "get_db_connection",
+            return_value=ApplicationConnection(results=[job]),
+        ):
+            page = self.client.get("/jobs/7/location")
+
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"destination=Greenfield", page.data)
+        self.assertIn(b"Showing the general job location", page.data)
+        self.assertIn(b"Open Google Maps navigation", page.data)
+
+        job["work_address"] = " 12 Garden Street, Greenfield "
+        with patch.object(
+            workconnect,
+            "get_db_connection",
+            return_value=ApplicationConnection(results=[job]),
+        ):
+            page_with_address = self.client.get("/jobs/7/location")
+
+        self.assertEqual(page_with_address.status_code, 200)
+        self.assertIn(
+            b"destination=12%20Garden%20Street%2C%20Greenfield",
+            page_with_address.data,
+        )
+
+        job["work_address"] = None
+        job["location"] = " "
+        with patch.object(
+            workconnect,
+            "get_db_connection",
+            return_value=ApplicationConnection(results=[job]),
+        ):
+            page_without_destination = self.client.get("/jobs/7/location")
+
+        self.assertEqual(page_without_destination.status_code, 200)
+        self.assertNotIn(b"Open Google Maps navigation", page_without_destination.data)
+        self.assertIn(b"No work location has been added", page_without_destination.data)
+
+    def test_hired_job_location_details_returns_general_location_destination(self):
+        self._set_session("worker", 12)
+        job = {
+            "job_id": 7,
+            "employer_user_id": 20,
+            "title": "Painter",
+            "location": "Greenfield",
+            "work_address": None,
+            "latitude": None,
+            "longitude": None,
+        }
+        connection = ApplicationConnection(results=[job, {"application_id": 31}])
+        with patch.object(
+            workconnect, "get_db_connection", return_value=connection
+        ):
+            response = self.client.get(
+                "/jobs/7/location/details?application_id=31"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.get_json(),
+            {
+                "available": True,
+                "destination": "Greenfield",
+                "work_address": None,
+                "latitude": None,
+                "longitude": None,
+            },
+        )
 
     def test_location_map_page_keeps_google_key_server_side(self):
         self._set_session("employer", 20)
@@ -1814,8 +1896,7 @@ class ApplicationRouteTests(unittest.TestCase):
         self.assertIn("employer_user_id = %s", connection.statements[0][0])
         self.assertEqual(connection.statements[1][1], (7, 20))
         self.assertIn("j.employer_user_id = %s", connection.statements[1][0])
-        self.assertNotIn("verification_document_path", connection.statements[1][0])
-        self.assertNotIn("verification_rejection_reason", connection.statements[1][0])
+        self.assertIn("wp.verification_status", connection.statements[1][0])
 
         not_owned_connection = ApplicationConnection(results=[None])
         with patch.object(
@@ -1862,7 +1943,7 @@ class ApplicationRouteTests(unittest.TestCase):
         self.assertIn(b"Work status: <strong>In Progress</strong>", response.data)
         self.assertIn(b"Started Dec 03, 2026 at 10:20 AM", response.data)
 
-    def test_employer_applicants_show_verification_and_reported_problem(self):
+    def test_employer_applicants_show_work_status_and_reported_problem(self):
         self._set_session("employer", 20)
         applicant = {
             "id": 31,

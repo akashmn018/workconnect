@@ -83,17 +83,21 @@ class JobRouteTests(unittest.TestCase):
 
     def test_public_job_search_uses_filters_and_maps_display_fields(self):
         connection = JobConnection(
-            results=[[
-                {
-                    "id": 8,
-                    "title": "Painter",
-                    "category": "Home repair",
-                    "employer": "Greenfield Homes",
-                    "daily_wage": Decimal("700.00"),
-                    "working_hours": "9 AM–5 PM",
-                    "location": "Greenfield",
-                }
-            ], []]
+            results=[
+                {"total": 1},
+                [
+                    {
+                        "id": 8,
+                        "title": "Painter",
+                        "category": "Home repair",
+                        "employer": "Greenfield Homes",
+                        "daily_wage": Decimal("700.00"),
+                        "working_hours": "9 AM–5 PM",
+                        "location": "Greenfield",
+                    }
+                ],
+                [],
+            ]
         )
 
         with patch.object(workconnect, "get_db_connection", return_value=connection):
@@ -101,32 +105,33 @@ class JobRouteTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Painter", response.data)
-        self.assertIn(b"Greenfield Homes", response.data)
         self.assertIn(b"700.00 / day", response.data)
-        statement, parameters = connection.statements[0]
+        self.assertIn(b"Showing 1\xe2\x80\x931 of 1", response.data)
+        statement, parameters = connection.statements[1]
         self.assertIn("j.title LIKE %s OR j.description LIKE %s", statement)
         self.assertIn("j.location LIKE %s", statement)
         self.assertIn("j.status = 'active'", statement)
         self.assertEqual(
             parameters,
-            ("%painter%", "%painter%", "%painter%", "%Greenfield%"),
+            ("%painter%", "%painter%", "%painter%", "%Greenfield%", 8, 0),
         )
 
     def test_public_job_search_keeps_untrusted_keywords_in_sql_parameters(self):
         search_term = "' OR 1=1 --"
-        connection = JobConnection(results=[[], []])
+        connection = JobConnection(results=[{"total": 0}, [], []])
 
         with patch.object(workconnect, "get_db_connection", return_value=connection):
             response = self.client.get("/jobs", query_string={"q": search_term})
 
         self.assertEqual(response.status_code, 200)
-        statement, parameters = connection.statements[0]
+        statement, parameters = connection.statements[1]
         self.assertNotIn(search_term, statement)
-        self.assertEqual(parameters, (f"%{search_term}%",) * 3)
+        self.assertEqual(parameters, (f"%{search_term}%",) * 3 + (8, 0))
 
     def test_public_job_search_filters_by_database_category(self):
         connection = JobConnection(
             results=[
+                {"total": 1},
                 [{
                     "id": 12,
                     "title": "Garden assistant",
@@ -145,16 +150,60 @@ class JobRouteTests(unittest.TestCase):
             response = self.client.get("/jobs", query_string={"category": "Gardening"})
 
         self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Find Your Next Opportunity", response.data)
         self.assertIn(b"Garden assistant", response.data)
+        self.assertIn(b"Greenfield", response.data)
+        self.assertIn(b"800.00 / day", response.data)
         self.assertIn(b"Help care for local gardens.", response.data)
-        self.assertIn(b'class="category-icon"', response.data)
-        self.assertIn(b"View job &amp; apply", response.data)
+        self.assertIn(b'name="category"', response.data)
+        self.assertIn(b"Apply Now", response.data)
         self.assertIn(b'href="/jobs/12"', response.data)
         self.assertIn(b'value="Gardening" selected', response.data)
-        statement, parameters = connection.statements[0]
+        statement, parameters = connection.statements[1]
         self.assertIn("j.category = %s", statement)
-        self.assertEqual(parameters, ("Gardening",))
-        self.assertIn("SELECT DISTINCT j.category", connection.statements[1][0])
+        self.assertEqual(parameters, ("Gardening", 8, 0))
+        self.assertIn("SELECT DISTINCT j.category", connection.statements[2][0])
+
+    def test_public_job_search_paginates_and_preserves_filters(self):
+        connection = JobConnection(
+            results=[
+                {"total": 10},
+                [{
+                    "id": 2,
+                    "title": "Garden assistant",
+                    "category": "Gardening",
+                    "employer": "Greenfield Homes",
+                    "daily_wage": Decimal("800.00"),
+                    "working_hours": "9 AM–5 PM",
+                    "location": "Greenfield",
+                }],
+                [{"category": "Gardening"}],
+            ]
+        )
+
+        with patch.object(workconnect, "get_db_connection", return_value=connection):
+            response = self.client.get(
+                "/jobs",
+                query_string={"q": "garden", "category": "Gardening", "page": 2},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Showing 9\xe2\x80\x9310 of 10", response.data)
+        self.assertIn(b"Page 2 of 2", response.data)
+        self.assertIn(b'href="/jobs?q=garden&amp;category=Gardening&amp;page=1"', response.data)
+        self.assertEqual(
+            connection.statements[1][1],
+            ("%garden%", "%garden%", "%garden%", "Gardening", 8, 8),
+        )
+
+    def test_public_job_search_rejects_invalid_page_numbers(self):
+        for page in ("0", "-1", "not-a-number"):
+            with self.subTest(page=page):
+                with patch.object(workconnect, "get_db_connection") as get_connection:
+                    response = self.client.get("/jobs", query_string={"page": page})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(b"Page number must be a positive integer", response.data)
+                get_connection.assert_not_called()
 
     def test_job_detail_renders_and_missing_job_returns_404(self):
         job = {
@@ -191,6 +240,15 @@ class JobRouteTests(unittest.TestCase):
 
     def test_job_creation_validates_before_database_and_inserts_valid_data(self):
         self._employer_session()
+        form_page = self.client.get("/employer/jobs/new")
+        self.assertEqual(form_page.status_code, 200)
+        self.assertIn(b"Find the Right Talent", form_page.data)
+        self.assertIn(b"Complete work address", form_page.data)
+        self.assertIn(b'name="work_address"', form_page.data)
+        self.assertIn(b'id="application-deadline"', form_page.data)
+        self.assertNotIn(b"Use My Current Location", form_page.data)
+        self.assertNotIn(b"Site settings", form_page.data)
+        self.assertNotIn(b"work-address-help", form_page.data)
         csrf = self._csrf_token()
 
         invalid_forms = (
@@ -198,6 +256,7 @@ class JobRouteTests(unittest.TestCase):
             ("description", "Too short"),
             ("working_hours", "H" * 81),
             ("location", "L" * 151),
+            ("work_address", "   "),
             ("deadline", (date.today() - timedelta(days=1)).isoformat()),
             ("latitude", "91"),
             ("longitude", "-181"),

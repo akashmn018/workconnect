@@ -4,6 +4,49 @@
 {% block description %}Manage your active job posts and review applicant counts.{% endblock %}
 {% block body_class %}employer-dashboard-page{% endblock %}
 
+{% macro employer_job_card(job, csrf) %}
+  <article class="employer-job-card">
+    <div class="employer-job-main">
+      <span class="active-label"><span aria-hidden="true">●</span> Active</span>
+      <h3>{{ job.title }}</h3>
+      <p class="employer-job-location">{{ job.location }}</p>
+      <div class="employer-job-facts">
+        <p><span>Daily wage</span>{{ job.daily_wage }}</p>
+        <p><span>Working hours</span>{{ job.working_hours }}</p>
+        <p><span>Deadline</span>{{ job.deadline }}</p>
+      </div>
+    </div>
+    <div class="applicant-count">
+      <strong>{{ job.applicant_count }}</strong>
+      <span>Applicants</span>
+    </div>
+    <div class="employer-job-actions" role="group" aria-label="Manage {{ job.title }}">
+      <a class="button button-secondary job-action-button" href="{{ url_for('job_applicants', job_id=job.id) }}">View applicants</a>
+      <a class="button button-secondary job-action-button" href="{{ url_for('edit_job', job_id=job.id) }}">Edit</a>
+      <form action="{{ url_for('close_job', job_id=job.id) }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button class="button button-secondary job-action-button" type="submit" aria-label="Close {{ job.title }}">Close job</button>
+      </form>
+      <form action="{{ url_for('delete_job', job_id=job.id) }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button class="button button-danger job-action-button" type="submit" aria-label="Delete {{ job.title }}">Delete</button>
+      </form>
+    </div>
+  </article>
+{% endmacro %}
+
+{% macro notification_item(notification) %}
+  <li>
+    {% if notification.notification_type == 'worker_arrived' %}
+      <p><strong>{{ notification.worker_name }}</strong> has arrived for <strong>{{ notification.job_title }}</strong>.</p>
+    {% else %}
+      <p><strong>{{ notification.worker_name }}</strong> requested completion verification for <strong>{{ notification.job_title }}</strong>.</p>
+    {% endif %}
+    <time datetime="{{ notification.event_at.isoformat() }}">{{ notification.event_at_label }}</time>
+    <a class="text-link" href="{{ url_for('job_applicants', job_id=notification.job_id) }}">View applicants</a>
+  </li>
+{% endmacro %}
+
 {% block content %}
   <section class="page-intro dashboard-intro">
     <div class="container">
@@ -29,28 +72,24 @@
           <div class="dashboard-section-heading">
             <div>
               <p class="eyebrow">Worker updates</p>
-              <h2 id="employer-notifications-heading">Recent notifications</h2>
+              <h2 id="employer-notifications-heading">Recent notifications <span class="section-count">{{ employer_notifications|length }}</span></h2>
             </div>
           </div>
           <ul class="employer-notification-list">
-            {% for notification in employer_notifications %}
-              <li>
-                {% if notification.notification_type == 'worker_arrived' %}
-                  <p>
-                    <strong>{{ notification.worker_name }}</strong> has arrived for
-                    <strong>{{ notification.job_title }}</strong>.
-                  </p>
-                {% else %}
-                  <p>
-                    <strong>{{ notification.worker_name }}</strong> requested completion verification for
-                    <strong>{{ notification.job_title }}</strong>.
-                  </p>
-                {% endif %}
-                <time datetime="{{ notification.event_at.isoformat() }}">{{ notification.event_at_label }}</time>
-                <a class="text-link" href="{{ url_for('job_applicants', job_id=notification.job_id) }}">View applicants</a>
-              </li>
+            {% for notification in employer_notifications[:3] %}
+              {{ notification_item(notification) }}
             {% endfor %}
           </ul>
+          {% if employer_notifications|length > 3 %}
+            <details class="dashboard-more-items">
+              <summary>Show {{ employer_notifications|length - 3 }} more notification{% if employer_notifications|length != 4 %}s{% endif %}</summary>
+              <ul class="employer-notification-list">
+                {% for notification in employer_notifications[3:] %}
+                  {{ notification_item(notification) }}
+                {% endfor %}
+              </ul>
+            </details>
+          {% endif %}
         </section>
       {% endif %}
 
@@ -147,37 +186,20 @@
 
       {% if active_jobs %}
         <div class="employer-job-list" id="manage-applications">
-          {% for job in active_jobs %}
-            <article class="employer-job-card">
-              <div class="employer-job-main">
-                <span class="active-label"><span aria-hidden="true">●</span> Active</span>
-                <h3>{{ job.title }}</h3>
-                <p class="employer-job-location">{{ job.location }}</p>
-                <div class="employer-job-facts">
-                  <p><span>Daily wage</span>{{ job.daily_wage }}</p>
-                  <p><span>Working hours</span>{{ job.working_hours }}</p>
-                  <p><span>Deadline</span>{{ job.deadline }}</p>
-                </div>
-              </div>
-              <div class="applicant-count">
-                <strong>{{ job.applicant_count }}</strong>
-                <span>Applicants</span>
-              </div>
-              <div class="employer-job-actions" role="group" aria-label="Manage {{ job.title }}">
-                <a class="button button-secondary job-action-button" href="{{ url_for('job_applicants', job_id=job.id) }}">View applicants</a>
-                <a class="button button-secondary job-action-button" href="{{ url_for('edit_job', job_id=job.id) }}">Edit</a>
-                <form action="{{ url_for('close_job', job_id=job.id) }}" method="post">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button class="button button-secondary job-action-button" type="submit" aria-label="Close {{ job.title }}">Close job</button>
-                </form>
-                <form action="{{ url_for('delete_job', job_id=job.id) }}" method="post">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button class="button button-danger job-action-button" type="submit" aria-label="Delete {{ job.title }}">Delete</button>
-                </form>
-              </div>
-            </article>
+          {% for job in active_jobs[:3] %}
+            {{ employer_job_card(job, csrf_token()) }}
           {% endfor %}
         </div>
+        {% if active_jobs|length > 3 %}
+          <details class="dashboard-more-items">
+            <summary>Show {{ active_jobs|length - 3 }} more active job{% if active_jobs|length != 4 %}s{% endif %}</summary>
+            <div class="employer-job-list">
+              {% for job in active_jobs[3:] %}
+                {{ employer_job_card(job, csrf_token()) }}
+              {% endfor %}
+            </div>
+          </details>
+        {% endif %}
       {% else %}
         <div class="empty-state dashboard-empty" id="manage-applications" role="status">
           <span class="empty-state-icon" aria-hidden="true">＋</span>

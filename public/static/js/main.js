@@ -490,16 +490,16 @@ if (hiredJobLocationCards.length) {
 
       const location = await response.json();
       if (!location.available) {
-        status.textContent = "The employer has not shared an exact work location.";
+        status.textContent = "The employer has not shared a work location.";
         return;
       }
 
       const destination =
-        location.latitude !== null && location.longitude !== null
-          ? `${location.latitude},${location.longitude}`
-          : location.work_address;
+        typeof location.destination === "string"
+          ? location.destination.trim()
+          : "";
       if (!destination) {
-        status.textContent = "The employer has not shared an exact work location.";
+        status.textContent = "The employer has not shared a work location.";
         return;
       }
 

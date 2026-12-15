@@ -9,16 +9,12 @@ Flask application, a MySQL database, and a responsive frontend served by Flask.
 - Worker and employer accounts with role-based pages and protected actions.
 - Local job listings, category/location filtering, applications, and hiring.
 - Worker profiles, profile photos, skills, work history, reviews, and ratings.
-- Private identity-document submissions with administrator-reviewed status.
+- Private worker identity verification with an administrator review queue.
 - Separate, job-specific arrival verification using an expiring QR code or OTP.
 - Employer attendance history, worker-employer chat, and work completion
   verification.
 - Payment tracking and optional Razorpay, Twilio Verify, and Google Maps
   integrations.
-
-Identity verification and a job's arrival check-in are separate checks. Identity
-verification records an administrator's review; arrival verification confirms
-the assigned worker at a particular job.
 
 ## Technologies
 
@@ -107,7 +103,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON workconnect.*
 
 Use the same account and password in `MYSQL_USER` and `MYSQL_PASSWORD` in
 `.env`. The application does not create database tables at startup. Existing
-database migrations should be run by an administrator account.
+database migrations should be run by a database administrator.
 
 For an existing database, do not reload the full schema over existing records.
 Back up the database, then apply only the migrations it still needs, in
@@ -157,7 +153,8 @@ environments as appropriate:
 - `MYSQL_USER`
 - `MYSQL_PASSWORD`
 
-- Set `SESSION_COOKIE_SECURE=true` for Vercel's HTTPS deployment.
+- Vercel deployments automatically use secure session cookies. For other
+  HTTPS deployments, set `SESSION_COOKIE_SECURE=true`.
 - Browser push notifications and per-user application notification history
   are not part of the current application. No VAPID setup,
   push-subscription table, or application-notification history table is
@@ -179,12 +176,11 @@ Vercel serves the app over HTTPS. Browser push notifications and per-user
 application notification history are not part of WorkConnect; the frontend
 cleans up any legacy push-service-worker registration.
 
-Worker profile photos are stored in MySQL when running on Vercel. Identity
-verification documents still use the local filesystem; Vercel Functions do not
-provide durable writable storage, so identity-document uploads will not work
-reliably there. Configure private, durable object storage for those documents,
-or host the app in an environment with persistent storage, before enabling
-identity verification in production.
+Worker profile photos are stored in MySQL when running on Vercel.
+Worker identity documents are also stored in MySQL on Vercel. Enable the
+identity-review feature only after applying migrations 013 and 018, as well as
+the other required migrations documented in
+[DATABASE_SETUP.md](./DATABASE_SETUP.md).
 
 Vercel Functions also limit request bodies to 4.5 MB by default, while WorkConnect
 accepts profile photos up to 5 MB and identity documents up to 10 MB. Larger
@@ -192,9 +188,9 @@ uploads can be rejected before reaching Flask. Vercel currently offers a 20 MiB
 request-body limit in public beta for eligible Pro or Enterprise projects with
 Fluid Compute and 4 GB Performance memory; enable it with
 `VERCEL_SUPPORT_LARGE_REQUEST_BODY=1` in the relevant Vercel environment. This
-does not make the function filesystem durable, and large private document
-downloads may also require object storage. For reliable uploads and downloads,
-use private durable storage with direct browser uploads. See
+does not make the function filesystem durable, and large downloads may also
+require object storage. For reliable uploads and downloads, use private durable
+storage with direct browser uploads. See
 [Vercel Function limits](https://vercel.com/docs/functions/limitations#request-body-size).
 
 ## Run tests
@@ -226,8 +222,8 @@ secret manager. Do not commit credentials.
 
 ## Private and local data
 
-Worker photos and identity documents are runtime uploads and must stay out of
-version control. `.gitignore` excludes upload folders, environment files,
+Worker photos are runtime uploads and must stay out of version control.
+`.gitignore` excludes upload folders, environment files,
 virtual environments, and Python/test caches. `.vercelignore` also excludes
 local secrets, uploads, seed data, tests, and caches from direct Vercel CLI
 deployments. The local `backend/seed.sql` is excluded until its contact-like

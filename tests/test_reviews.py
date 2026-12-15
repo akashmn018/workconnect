@@ -339,7 +339,6 @@ class JobReviewTests(unittest.TestCase):
                 "skills": "Painting",
                 "experience_years": 4,
                 "contact_email": "asha@example.test",
-                "verification_status": "not_verified",
             },
             completed_jobs=[
                 {

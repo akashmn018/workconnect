@@ -78,6 +78,10 @@ ARRIVAL_CODE_MAX_ATTEMPTS = 5
 ARRIVAL_CODE_LOCKOUT_MINUTES = 15
 PROFILE_PHOTO_UPLOAD_DIR = Path(__file__).resolve().parent / "uploads" / "worker_profiles"
 PROFILE_PHOTO_STORAGE_KEY = "worker_profiles"
+VERIFICATION_DOCUMENT_UPLOAD_DIR = (
+    Path(__file__).resolve().parent / "uploads" / "identity_verifications"
+)
+VERIFICATION_DOCUMENT_STORAGE_KEY = "identity_verifications"
 PROFILE_PHOTO_FORMATS = {
     ".jpg": "JPEG",
     ".jpeg": "JPEG",
@@ -89,11 +93,11 @@ PROFILE_PHOTO_MIMETYPES = {
     ".png": "image/png",
     ".webp": "image/webp",
 }
-VERIFICATION_DOCUMENT_UPLOAD_DIR = (
-    Path(__file__).resolve().parent / "uploads" / "identity_verifications"
-)
-VERIFICATION_DOCUMENT_STORAGE_KEY = "identity_verifications"
 VERIFICATION_DOCUMENT_EXTENSIONS = {".pdf", *PROFILE_PHOTO_FORMATS}
+VERIFICATION_DOCUMENT_MIMETYPES = {
+    ".pdf": "application/pdf",
+    **PROFILE_PHOTO_MIMETYPES,
+}
 PHONE_E164_PATTERN = re.compile(r"\+[1-9]\d{7,14}")
 PHONE_VERIFICATION_CODE_PATTERN = re.compile(r"\d{4,10}")
 PHONE_VERIFICATION_CONFIGURATION_MESSAGE = (
@@ -138,6 +142,24 @@ PAYMENT_METHOD_LABELS = {
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
 
+
+def _is_vercel_deployment() -> bool:
+    return os.environ.get("VERCEL", "").lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+
+
+def _secure_session_cookies() -> bool:
+    secure_setting = os.environ.get("SESSION_COOKIE_SECURE", "").lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    return secure_setting or _is_vercel_deployment()
+
+
 secret_key = os.environ.get("FLASK_SECRET_KEY")
 if not secret_key or len(secret_key) < 32:
     raise RuntimeError("Set FLASK_SECRET_KEY to a value of at least 32 characters.")
@@ -152,8 +174,7 @@ app.config.update(
     MAX_CONTENT_LENGTH=MAX_VERIFICATION_DOCUMENT_BYTES + 128 * 1024,
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "").lower()
-    in {"1", "true", "yes"},
+    SESSION_COOKIE_SECURE=_secure_session_cookies(),
 )
 init_database(app)
 DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(32))
@@ -412,17 +433,28 @@ def _get_authorized_job_location(cursor, job_id: int, application_id=None):
     else:
         abort(403)
 
-    if job["latitude"] is not None and job["longitude"] is not None:
+    has_coordinates = (
+        job["latitude"] is not None and job["longitude"] is not None
+    )
+    work_address = (job.get("work_address") or "").strip()
+    general_location = (job.get("location") or "").strip()
+    job["work_address"] = work_address or None
+    job["location"] = general_location
+    job["destination_is_exact"] = has_coordinates or bool(work_address)
+
+    if has_coordinates:
         job["destination"] = f"{job['latitude']},{job['longitude']}"
+    elif work_address:
+        job["destination"] = work_address
     else:
-        job["destination"] = job["work_address"] or ""
+        job["destination"] = general_location
     return job
 
 
 def _google_static_map(job, api_key: str) -> bytes:
     destination = job["destination"]
     if not destination:
-        raise GoogleMapsServiceError("No exact work location is available.")
+        raise GoogleMapsServiceError("No work location is available.")
     parameters = urlencode(
         {
             "center": destination,
@@ -862,6 +894,79 @@ def _identity_document_file(document_path):
     return VERIFICATION_DOCUMENT_UPLOAD_DIR / filename
 
 
+def _new_identity_document_path(extension: str) -> str:
+    return f"{VERIFICATION_DOCUMENT_STORAGE_KEY}/{secrets.token_hex(16)}{extension}"
+
+
+def _prepare_identity_document_storage(document_data):
+    if not _is_vercel_deployment():
+        document_bytes, extension = document_data
+        try:
+            return (
+                _store_private_upload(
+                    document_bytes,
+                    extension,
+                    VERIFICATION_DOCUMENT_UPLOAD_DIR,
+                    VERIFICATION_DOCUMENT_STORAGE_KEY,
+                ),
+                False,
+            )
+        except OSError:
+            current_app.logger.warning(
+                "Local identity document storage is unavailable; using MySQL storage."
+            )
+    return _new_identity_document_path(document_data[1]), True
+
+
+def _save_identity_document_in_db(
+    cursor, user_id: int, document_path: str, document_data
+) -> None:
+    document_bytes, extension = document_data
+    cursor.execute(
+        """
+        INSERT INTO worker_identity_documents (
+            user_id, document_path, mime_type, document_data
+        )
+        VALUES (%s, %s, %s, %s)
+        ON DUPLICATE KEY UPDATE
+            document_path = VALUES(document_path),
+            mime_type = VALUES(mime_type),
+            document_data = VALUES(document_data)
+        """,
+        (
+            user_id,
+            document_path,
+            VERIFICATION_DOCUMENT_MIMETYPES[extension],
+            document_bytes,
+        ),
+    )
+
+
+def _load_identity_document_from_db(user_id: int, document_path: str):
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            """
+            SELECT mime_type, document_data
+            FROM worker_identity_documents
+            WHERE user_id = %s AND document_path = %s
+            """,
+            (user_id, document_path),
+        )
+        document = cursor.fetchone()
+    finally:
+        _close_cursor(cursor)
+
+    if (
+        not document
+        or document.get("mime_type") not in VERIFICATION_DOCUMENT_MIMETYPES.values()
+        or not document.get("document_data")
+    ):
+        return None
+    return document
+
+
 def _delete_identity_document(document_path) -> None:
     document_file = _identity_document_file(document_path)
     if document_file is None:
@@ -1073,6 +1178,8 @@ def _validate_job_form(form_data):
         return None, "Working hours must be between 1 and 80 characters."
     if len(location) < 1 or len(location) > 150:
         return None, "Location must be between 1 and 150 characters."
+    if not work_address:
+        return None, "Enter the complete work address."
     if len(work_address) > 255:
         return None, "Work address must be 255 characters or fewer."
     if len(category) > 80:
@@ -1231,7 +1338,59 @@ def handle_request_entity_too_large(_error):
 
 @app.route("/")
 def home():
-    return render_template("index.html")
+    connection = get_db_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM jobs
+                 WHERE status = 'active' AND deadline >= CURRENT_DATE) AS active_job_count,
+                (SELECT COUNT(*) FROM users
+                 WHERE account_type = 'worker') AS worker_count,
+                (SELECT COUNT(*) FROM users
+                 WHERE account_type = 'employer') AS employer_count
+            """
+        )
+        homepage_stats = cursor.fetchone()
+        cursor.execute(
+            """
+            SELECT j.job_id AS id, j.title, j.category, j.daily_wage,
+                   j.working_hours, j.location,
+                   COALESCE(NULLIF(ep.organization_name, ''), employer.name) AS employer
+            FROM jobs AS j
+            JOIN users AS employer ON employer.user_id = j.employer_user_id
+            LEFT JOIN employer_profiles AS ep ON ep.user_id = employer.user_id
+            WHERE j.status = 'active'
+              AND j.deadline >= CURRENT_DATE
+            ORDER BY j.created_at DESC
+            LIMIT 3
+            """
+        )
+        featured_jobs = cursor.fetchall()
+        cursor.execute(
+            """
+            SELECT j.category, COUNT(*) AS openings
+            FROM jobs AS j
+            WHERE j.status = 'active'
+              AND j.deadline >= CURRENT_DATE
+              AND j.category IS NOT NULL
+              AND TRIM(j.category) <> ''
+            GROUP BY j.category
+            ORDER BY openings DESC, j.category
+            LIMIT 4
+            """
+        )
+        popular_categories = cursor.fetchall()
+    finally:
+        _close_cursor(cursor)
+
+    return render_template(
+        "index.html",
+        homepage_stats=homepage_stats,
+        featured_jobs=[_format_public_job(job) for job in featured_jobs],
+        popular_categories=popular_categories,
+    )
 
 
 @app.get("/jobs")
@@ -1239,6 +1398,17 @@ def jobs():
     search_query = request.args.get("q", "").strip()
     category_query = request.args.get("category", "").strip()
     location_query = request.args.get("location", "").strip()
+    page_size = 8
+    requested_page = request.args.get("page", "1")
+    page_error = None
+    try:
+        requested_page = int(requested_page)
+        if requested_page < 1:
+            page_error = "Page number must be a positive integer."
+    except ValueError:
+        requested_page = 1
+        page_error = "Page number must be a positive integer."
+
     if (
         len(search_query) > 100
         or len(category_query) > 80
@@ -1251,7 +1421,29 @@ def jobs():
             search_query=search_query[:100],
             category_query=category_query[:80],
             location_query=location_query[:150],
+            page=1,
+            page_size=page_size,
+            total_jobs=0,
+            total_pages=1,
+            job_start=0,
+            job_end=0,
             error="Job search must be 100 characters or fewer, category 80 characters or fewer, and location 150 characters or fewer.",
+        ), 400
+    if page_error:
+        return render_template(
+            "jobs.html",
+            jobs=[],
+            categories=[],
+            search_query=search_query,
+            category_query=category_query,
+            location_query=location_query,
+            page=1,
+            page_size=page_size,
+            total_jobs=0,
+            total_pages=1,
+            job_start=0,
+            job_end=0,
+            error=page_error,
         ), 400
 
     conditions = ["j.status = 'active'", "j.deadline >= CURRENT_DATE"]
@@ -1272,6 +1464,19 @@ def jobs():
     connection = get_db_connection()
     cursor = connection.cursor(dictionary=True)
     try:
+        where_clause = " AND ".join(conditions)
+        cursor.execute(
+            f"""
+            SELECT COUNT(*) AS total
+            FROM jobs AS j
+            JOIN users AS employer ON employer.user_id = j.employer_user_id
+            WHERE {where_clause}
+            """,
+            tuple(parameters),
+        )
+        total_jobs = int(cursor.fetchone()["total"])
+        total_pages = max(1, (total_jobs + page_size - 1) // page_size)
+        page = min(requested_page, total_pages)
         cursor.execute(
             f"""
             SELECT j.job_id AS id, j.title, j.category, j.description,
@@ -1281,10 +1486,11 @@ def jobs():
             FROM jobs AS j
             JOIN users AS employer ON employer.user_id = j.employer_user_id
             LEFT JOIN employer_profiles AS ep ON ep.user_id = employer.user_id
-            WHERE {" AND ".join(conditions)}
-            ORDER BY j.created_at DESC
+            WHERE {where_clause}
+            ORDER BY j.created_at DESC, j.job_id DESC
+            LIMIT %s OFFSET %s
             """,
-            tuple(parameters),
+            (*parameters, page_size, (page - 1) * page_size),
         )
         job_rows = cursor.fetchall()
         cursor.execute(
@@ -1309,6 +1515,12 @@ def jobs():
         search_query=search_query,
         category_query=category_query,
         location_query=location_query,
+        page=page,
+        page_size=page_size,
+        total_jobs=total_jobs,
+        total_pages=total_pages,
+        job_start=(page - 1) * page_size + 1 if total_jobs else 0,
+        job_end=min(page * page_size, total_jobs),
     )
 
 
@@ -2120,9 +2332,7 @@ def login():
 
     is_admin = bool(user.get("is_admin", False))
     _create_session(user["user_id"], user["account_type"], is_admin)
-    return redirect(
-        next_url or _dashboard_url(user["account_type"], is_admin)
-    )
+    return redirect(next_url or _dashboard_url(user["account_type"], is_admin))
 
 
 @app.post("/logout")
@@ -2232,13 +2442,16 @@ def submit_worker_verification():
             flash("Your profile is already verified.", "error")
             return redirect(url_for("worker_dashboard") + "#profile-verification")
 
-        document_bytes, extension = document_data
-        document_path = _store_private_upload(
-            document_bytes,
-            extension,
-            VERIFICATION_DOCUMENT_UPLOAD_DIR,
-            VERIFICATION_DOCUMENT_STORAGE_KEY,
+        document_path, store_document_in_db = _prepare_identity_document_storage(
+            document_data
         )
+        if store_document_in_db:
+            _save_identity_document_in_db(
+                cursor,
+                session["user_id"],
+                document_path,
+                document_data,
+            )
         cursor.execute(
             """
             UPDATE worker_profiles
@@ -2324,25 +2537,30 @@ def admin_verification_document(worker_user_id: int):
         abort(404)
     document_path = verification["verification_document_path"]
     document_file = _identity_document_file(document_path)
-    if document_file is None or not document_file.is_file():
+    if document_file is None:
         abort(404)
 
-    mimetype = (
-        "application/pdf"
-        if document_file.suffix == ".pdf"
-        else {
-            ".jpg": "image/jpeg",
-            ".png": "image/png",
-            ".webp": "image/webp",
-        }[document_file.suffix]
-    )
-    response = send_file(
-        document_file,
-        mimetype=mimetype,
-        as_attachment=True,
-        download_name=f"worker-{worker_user_id}-verification{document_file.suffix}",
-        conditional=False,
-    )
+    mimetype = VERIFICATION_DOCUMENT_MIMETYPES[document_file.suffix]
+    download_name = f"worker-{worker_user_id}-verification{document_file.suffix}"
+    if document_file.is_file():
+        response = send_file(
+            document_file,
+            mimetype=mimetype,
+            as_attachment=True,
+            download_name=download_name,
+            conditional=False,
+        )
+    else:
+        document = _load_identity_document_from_db(worker_user_id, document_path)
+        if document is None or document["mime_type"] != mimetype:
+            abort(404)
+        response = send_file(
+            io.BytesIO(bytes(document["document_data"])),
+            mimetype=mimetype,
+            as_attachment=True,
+            download_name=download_name,
+            conditional=False,
+        )
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
@@ -2388,7 +2606,22 @@ def review_worker_verification(worker_user_id: int):
 
         document_path = verification["verification_document_path"]
         document_file = _identity_document_file(document_path)
-        if document_file is None or not document_file.is_file():
+        document_is_available = (
+            document_file is not None and document_file.is_file()
+        )
+        document_is_in_db = False
+        if not document_is_available:
+            cursor.execute(
+                """
+                SELECT document_path
+                FROM worker_identity_documents
+                WHERE user_id = %s AND document_path = %s
+                """,
+                (worker_user_id, document_path),
+            )
+            document_is_in_db = cursor.fetchone() is not None
+            document_is_available = document_is_in_db
+        if not document_is_available:
             _rollback(connection)
             flash("The submitted identity document is unavailable.", "error")
             return redirect(url_for("admin_verifications"))
@@ -2411,6 +2644,14 @@ def review_worker_verification(worker_user_id: int):
                 worker_user_id,
             ),
         )
+        if document_is_in_db:
+            cursor.execute(
+                """
+                DELETE FROM worker_identity_documents
+                WHERE user_id = %s AND document_path = %s
+                """,
+                (worker_user_id, document_path),
+            )
         connection.commit()
     except mysql.connector.Error:
         _rollback(connection)
@@ -3914,7 +4155,8 @@ def job_location(job_id: int):
         application_id=application_id,
         is_worker=is_worker,
         back_url=back_url,
-        has_exact_location=bool(job["destination"]),
+        has_destination=bool(job["destination"]),
+        has_exact_location=job["destination_is_exact"],
         map_image_url=url_for(
             "job_location_map", job_id=job_id, **location_query
         ),
@@ -3940,6 +4182,7 @@ def hired_job_location_details(job_id: int):
 
     response = jsonify(
         available=bool(job["destination"]),
+        destination=job["destination"],
         work_address=job["work_address"],
         latitude=float(job["latitude"]) if job["latitude"] is not None else None,
         longitude=float(job["longitude"]) if job["longitude"] is not None else None,
@@ -3963,7 +4206,7 @@ def job_location_map(job_id: int):
         _close_cursor(cursor)
 
     if not job["destination"]:
-        return Response("Exact work location is not available.", status=404)
+        return Response("Work location is not available.", status=404)
     try:
         image = _google_static_map(job, _google_maps_api_key())
     except GoogleMapsConfigurationError:

@@ -41,6 +41,14 @@ npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
 
+# Android Studio and Gradle local state
+.gradle/
+.kotlin/
+.idea/
+local.properties
+*.iml
+android/app/release/
+
 # Private uploads, local seed records, and runtime artifacts
 uploads/
 backend/uploads/

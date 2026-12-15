@@ -23,6 +23,15 @@ class VerificationCursor:
             self.result = {"is_admin": self.connection.is_admin}
         elif "SELECT verification_status, verification_document_path" in statement:
             self.result = self.connection.verification
+        elif "SELECT mime_type, document_data" in statement:
+            self.result = self.connection.document
+        elif "SELECT document_path FROM worker_identity_documents" in statement:
+            self.result = (
+                {"document_path": self.connection.stored_document_path}
+                if self.connection.stored_document_path
+                == params[1]
+                else None
+            )
         elif "SELECT verification_status" in statement:
             self.result = self.connection.worker
         elif "wp.verification_status" in statement and "FROM users AS u" in statement:
@@ -44,11 +53,15 @@ class VerificationConnection:
         is_admin=False,
         worker=None,
         verification=None,
+        document=None,
+        stored_document_path=None,
         requests=None,
     ):
         self.is_admin = is_admin
         self.worker = worker
         self.verification = verification
+        self.document = document
+        self.stored_document_path = stored_document_path
         self.requests = requests or []
         self.cursors = []
         self.commits = 0
@@ -115,6 +128,32 @@ class WorkerVerificationTests(unittest.TestCase):
                 (Path(upload_dir) / document_path.split("/", 1)[1]).is_file()
             )
             self.assertEqual(connection.commits, 1)
+
+    def test_worker_submission_uses_database_storage_on_vercel(self):
+        self._set_session("worker", 12)
+        connection = VerificationConnection(worker={"verification_status": "not_verified"})
+        with patch.dict(os.environ, {"VERCEL": "1"}), patch.object(
+            workconnect, "get_db_connection", return_value=connection
+        ):
+            response = self.client.post(
+                "/worker/verification",
+                data={
+                    "csrf_token": "test-csrf-token",
+                    "verification_document": self._pdf_upload(),
+                },
+            )
+
+        self.assertEqual(response.status_code, 302)
+        insert = connection.cursors[0].statements[1]
+        self.assertIn("INSERT INTO worker_identity_documents", insert[0])
+        self.assertEqual(insert[1][0], 12)
+        self.assertRegex(
+            insert[1][1],
+            r"^identity_verifications/[a-f0-9]{32}\.pdf$",
+        )
+        self.assertEqual(insert[1][2], "application/pdf")
+        self.assertTrue(insert[1][3].startswith(b"%PDF-1.4"))
+        self.assertEqual(connection.commits, 1)
 
     def test_worker_submission_rejects_unrecognized_document_types(self):
         self._set_session("worker", 12)
@@ -283,6 +322,70 @@ class AdministratorVerificationTests(unittest.TestCase):
             self.assertIn("no-store", response.headers["Cache-Control"])
             self.assertEqual(response.data, document_bytes)
             response.close()
+
+    def test_admin_can_download_document_from_database_storage(self):
+        self._set_admin_session()
+        document_path = "identity_verifications/" + ("d" * 32) + ".pdf"
+        document_bytes = b"%PDF-1.4\nprivate database document\n%%EOF\n"
+        with patch.object(
+            workconnect,
+            "get_db_connection",
+            side_effect=[
+                VerificationConnection(is_admin=True),
+                VerificationConnection(
+                    verification={
+                        "verification_status": "pending",
+                        "verification_document_path": document_path,
+                    }
+                ),
+                VerificationConnection(
+                    document={
+                        "mime_type": "application/pdf",
+                        "document_data": document_bytes,
+                    }
+                ),
+            ],
+        ):
+            response = self.client.get("/admin/verifications/12/document")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "application/pdf")
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertEqual(response.data, document_bytes)
+        response.close()
+
+    def test_admin_review_deletes_database_stored_document(self):
+        self._set_admin_session()
+        document_path = "identity_verifications/" + ("e" * 32) + ".pdf"
+        review = VerificationConnection(
+            verification={
+                "verification_status": "pending",
+                "verification_document_path": document_path,
+            },
+            stored_document_path=document_path,
+        )
+        with patch.object(
+            workconnect,
+            "get_db_connection",
+            side_effect=[
+                VerificationConnection(is_admin=True),
+                review,
+            ],
+        ):
+            response = self.client.post(
+                "/admin/verifications/12",
+                data={
+                    "csrf_token": "admin-csrf-token",
+                    "decision": "approve",
+                },
+            )
+
+        self.assertEqual(response.status_code, 302)
+        statements = [statement for statement, _ in review.cursors[0].statements]
+        self.assertTrue(
+            any("DELETE FROM worker_identity_documents" in statement for statement in statements)
+        )
+        self.assertEqual(review.commits, 1)
 
     def test_admin_rejection_persists_reason_and_deletes_document(self):
         self._set_admin_session()

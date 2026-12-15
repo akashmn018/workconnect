@@ -10,7 +10,7 @@
       <a class="back-link" href="{{ back_url }}"><span aria-hidden="true">←</span> Back</a>
       <p class="eyebrow">Private work location</p>
       <h1>{{ job.title }}</h1>
-      <p>Only this job’s employer and hired worker can view the exact address and map.</p>
+      <p>The shared work location is visible only to this job’s employer and hired worker.</p>
     </div>
   </section>
 
@@ -22,7 +22,7 @@
             <p class="eyebrow">Work site</p>
             <h2 id="job-location-heading">Location details</h2>
           </div>
-          {% if has_exact_location %}
+          {% if has_destination %}
             <a
               class="button button-primary"
               href="https://www.google.com/maps/dir/?api=1&amp;destination={{ job.destination|urlencode }}&amp;travelmode=driving"
@@ -31,8 +31,13 @@
           {% endif %}
         </div>
 
-        {% if has_exact_location %}
+        {% if has_destination %}
           <p class="job-work-address">{{ job.work_address or job.destination }}</p>
+          {% if not has_exact_location %}
+            <p class="job-location-note">
+              Showing the general job location. The exact work address is not available.
+            </p>
+          {% endif %}
           <figure class="job-map-figure">
             <img
               class="job-map-image"
@@ -66,8 +71,8 @@
           {% endif %}
         {% else %}
           <div class="empty-state" role="status">
-            <h3>No exact work location has been added</h3>
-            <p>The employer has not shared an address or coordinates for this job yet.</p>
+            <h3>No work location has been added</h3>
+            <p>The employer has not shared an address, coordinates or general location for this job yet.</p>
           </div>
         {% endif %}
       </article>

@@ -10,9 +10,14 @@
       <a class="back-link" href="{{ url_for('employer_dashboard') }}"><span aria-hidden="true">←</span> Back to dashboard</a>
       <div class="employer-form-card">
         <div class="auth-heading">
-          <p class="eyebrow">Reach local workers</p>
-          <h1>{% if editing %}Edit job post{% else %}Post a job{% endif %}</h1>
-          <p>Share the details workers need to decide if this opportunity is right for them.</p>
+          <h1>{% if editing %}Edit job post{% else %}Find the Right Talent{% endif %}</h1>
+          <p>
+            {% if editing %}
+              Update your listing details.
+            {% else %}
+              Post a job and connect with skilled local workers.
+            {% endif %}
+          </p>
         </div>
 
         {% if error %}
@@ -111,16 +116,15 @@
             </div>
 
             <div class="auth-field employer-location-address">
-              <label for="work-address">Exact work address <span class="optional-label">(optional)</span></label>
-              <input
+              <label for="work-address">Complete work address</label>
+              <textarea
                 id="work-address"
                 name="work_address"
-                type="text"
-                value="{{ form_data.work_address|default('') if form_data else '' }}"
+                rows="3"
+                placeholder="Street address, area, city, state and PIN code"
                 autocomplete="street-address"
                 maxlength="255"
-                aria-describedby="work-address-help">
-              <small class="field-help" id="work-address-help">This address is shared only with you and workers hired for this job.</small>
+                required>{{ form_data.work_address|default('') if form_data else '' }}</textarea>
             </div>
 
             <div class="auth-field">
@@ -135,8 +139,8 @@
           </div>
 
           <details class="optional-map-details">
-            <summary>Add optional map coordinates</summary>
-            <p class="field-help" id="job-coordinates-help">Only add these if you know the location’s coordinates. They help show a map and estimate travel time.</p>
+            <summary>Map coordinates (optional)</summary>
+            <p class="field-help" id="job-coordinates-help">Enter coordinates if known. They help show a map and estimate travel time.</p>
             <div class="employer-form-grid">
               <div class="auth-field">
                 <label for="job-latitude">Map latitude</label>

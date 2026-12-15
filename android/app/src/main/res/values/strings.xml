@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">WorkConnect</string>
+    <string name="loading">Loading WorkConnect</string>
+    <string name="page_load_error">WorkConnect could not load this page. Check your connection and try again.</string>
+    <string name="http_error">WorkConnect could not load this page (HTTP %1$d). Try again later.</string>
+    <string name="retry">Try again</string>
+    <string name="choose_file">Choose a file</string>
+    <string name="file_picker_unavailable">No file picker is available on this device.</string>
+    <string name="external_link_unavailable">No app is available to open this link.</string>
+</resources>

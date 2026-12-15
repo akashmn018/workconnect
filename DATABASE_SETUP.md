@@ -186,29 +186,19 @@ served through an authenticated WorkConnect route rather than the public static
 file directory. New databases created from `backend/schema.sql` already include
 the nullable worker photo path column.
 
-After migration 012, enable worker identity verification with:
+After migration 012, enable worker identity verification and administrator
+review with:
 
 ```text
 source backend/migrations/013_worker_profile_verification.sql
 ```
 
-Administrators are existing accounts explicitly promoted in MySQL; there is no
-public administrator registration. After confirming the intended account, set
-its `is_admin` flag:
-
-```sql
-UPDATE users SET is_admin = TRUE WHERE email = 'admin@example.com';
-```
-
-The administrator must sign in again to receive the admin navigation. Admin
-routes also recheck the database flag before granting access. Identity
-documents may be one PDF, JPG, JPEG, PNG, or WEBP file up to 10 MB. Image files
-are decoded and re-encoded; documents are stored outside the static directory,
-reviewable only by authorized administrators, and deleted after approval or
-rejection. The review decision, administrator, timestamp, and any rejection
-reason remain in the database. Workers see their status and rejection reason;
-public worker profiles expose only the identity-verification status.
-Identity verification is separate from job-specific arrival verification.
+This adds a database-backed administrator flag and worker verification status.
+Grant administrator access only to a deliberately selected account using a
+trusted database administrator; public registration never grants this role.
+Worker documents are private, limited to 10 MB, and accessible only to
+administrators while a request is pending. Documents are removed after the
+review decision; status and rejection reasons remain on the worker profile.
 
 After migration 013, enable job-specific arrival verification with:
 
@@ -246,6 +236,19 @@ as serverless deployments) with:
 ```text
 source backend/migrations/016_worker_profile_photos_storage.sql
 ```
+
+For Vercel or another serverless host, apply migration 018 after the other
+required migrations to store pending identity documents in MySQL rather than a
+temporary function filesystem:
+
+```text
+source backend/migrations/018_worker_identity_documents_storage.sql
+```
+
+Existing pending documents stored on local disk must be transferred to the new
+table before moving that deployment to serverless hosting; migration 018 does
+not remove or transfer existing files. New databases created from
+`backend/schema.sql` already include this table.
 
 Migration 017 is retained as historical database change only. The current
 application does not use browser push subscriptions or per-user application
@@ -290,7 +293,8 @@ PowerShell session (store a stable secret in your deployment environment):
 $env:FLASK_SECRET_KEY = py -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-For HTTPS deployments, enable secure session cookies:
+For HTTPS deployments outside Vercel, enable secure session cookies (Vercel
+deployments enable them automatically):
 
 ```powershell
 $env:SESSION_COOKIE_SECURE = "true"
